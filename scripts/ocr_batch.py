@@ -2,13 +2,15 @@ import argparse
 import sys
 from pathlib import Path
 
+from curio.config import IMAGES_DIR
+
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run PaddleOCR on a folder of screenshots.")
-    parser.add_argument("folder", nargs="?", type=Path, default=Path(__file__).with_name("images"))
+    parser.add_argument("folder", nargs="?", type=Path, default=IMAGES_DIR)
     args = parser.parse_args()
 
     if not args.folder.is_dir():

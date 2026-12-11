@@ -74,7 +74,7 @@ def migrate() -> None:
     if "-pooler" in (urlsplit(url).hostname or ""):
         raise SystemExit("Set DATABASE_URL_UNPOOLED to Neon's direct connection string for migrations.")
 
-    migrations = sorted(Path(__file__).parent.glob("[0-9][0-9][0-9]_*.sql"))
+    migrations = sorted(Path(__file__).with_name("migrations").glob("[0-9][0-9][0-9]_*.sql"))
     with psycopg.connect(url, connect_timeout=10) as connection:
         for migration in migrations:
             connection.execute(migration.read_text(encoding="utf-8"), prepare=False)

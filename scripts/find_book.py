@@ -1,9 +1,10 @@
 import argparse
-from pathlib import Path
 import json
 
+from curio.config import FIXTURES_DIR, IMAGES_DIR
 
-books_path = Path(__file__).with_name("books.json")
+
+books_path = FIXTURES_DIR / "books.json"
 BOOKS = json.loads(books_path.read_text(encoding="utf-8"))
 
 
@@ -18,10 +19,9 @@ def main() -> None:
         print(f"No books found for {args.author!r}.")
         return
 
-    image_folder = Path(__file__).resolve().with_name("images")
     for book in matches:
         print(f"{book['title']} by {book['author']}")
-        print(image_folder / book["image"])
+        print(IMAGES_DIR / book["image"])
 
 
 if __name__ == "__main__":

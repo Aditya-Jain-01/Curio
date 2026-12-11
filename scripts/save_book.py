@@ -2,6 +2,8 @@ import json
 from pathlib import Path
 import argparse
 
+from curio.config import FIXTURES_DIR
+
 parser=argparse.ArgumentParser()
 
 parser.add_argument("record",type=Path)
@@ -16,7 +18,7 @@ book=json.loads(args.record.read_text(encoding="utf-8"))
 book["image"]=args.image.name
 
 
-books_path=Path(__file__).with_name("books.json")
+books_path = FIXTURES_DIR / "books.json"
 books=json.loads(books_path.read_text(encoding="utf-8")) if books_path.exists() else []
 
 books.append(book)

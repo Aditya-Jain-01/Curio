@@ -23,6 +23,15 @@ uv run --env-file .env python -m curio.database
 uv run --env-file .env fastapi dev api.py
 ```
 
+## Project layout
+
+- `api.py` is the development entry point. `src/curio/main.py` assembles the FastAPI app.
+- `src/curio/books/` contains the book lookup. `src/curio/saved_items/` contains the upload and retrieval routes, response schema, and storage behavior.
+- `src/curio/migrations/` contains the numbered PostgreSQL migrations.
+- `scripts/` contains the learning experiments and manual checks. `fixtures/` contains their sample JSON data.
+
+Run learning scripts from the project root, for example `uv run python scripts/find_book.py "James Dyson"`.
+
 ## Documentation
 
 The local project docs are in `docs/`, including the project specification, architecture, and implementation roadmap.

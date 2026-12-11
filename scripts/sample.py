@@ -1,4 +1,8 @@
+import json
+
 from paddleocr import PaddleOCR
+
+from curio.config import IMAGES_DIR
 
 ocr = PaddleOCR(
     lang="en",
@@ -8,9 +12,7 @@ ocr = PaddleOCR(
     use_doc_unwarping=False,
     use_textline_orientation=False,
 )
-import json
-
-results = ocr.predict("images/image.png")
+results = ocr.predict(str(IMAGES_DIR / "image.png"))
 texts = [
     text.strip()
     for result in results
