@@ -1,0 +1,7 @@
+{
+  "name": "curio-build",
+  "private": true,
+  "scripts": {
+    "build": "uv build && uv run --no-sync python -m py_compile api.py"
+  }
+}

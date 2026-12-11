@@ -1,0 +1,34 @@
+# Learning toolkit & private notes
+Manware-s-AI-Learning-Toolkit/
+# Remove "docs" below if you want ARCHITECTURE.md / ROADMAP.md tracked in Git
+docs/
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Python & uv
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Local media, uploads & databases
+/images/
+data/
+uploads/
+media/
+fixtures/personal/
+*.db
+*.sqlite
+*.sqlite3
+
+# Local OCR / model caches
+.paddleocr/
+.paddlex/
+
+# OS & editor
+.DS_Store
+Thumbs.db

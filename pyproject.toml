@@ -1,0 +1,23 @@
+[project]
+name = "curio"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+authors = [
+    { name = "Aditya Jain", email = "adityajain011928@gmail.com" }
+]
+requires-python = ">=3.11"
+dependencies = [
+    "boto3>=1.44.23",
+    "fastapi[standard]>=0.167.0",
+    "paddleocr>=3.8.0",
+    "paddlepaddle>=3.3.1",
+    "psycopg[binary]>=3.3.10",
+]
+
+[project.scripts]
+curio = "curio:main"
+
+[build-system]
+requires = ["uv_build>=0.13.1,<0.14.0"]
+build-backend = "uv_build"
