@@ -46,6 +46,20 @@ Open [the Next.js library](http://127.0.0.1:3000) to upload and process screensh
 
 The [M1 library](http://127.0.0.1:8000/library/) remains available on FastAPI.
 
+## Run locally with Docker Compose
+
+With Docker running in Linux container mode, start the stack from the project root.
+
+```powershell
+docker compose up --build
+```
+
+Open [the Compose library](http://127.0.0.1:3000). Compose starts its own PostgreSQL database, applies the migrations on FastAPI startup, and publishes only the frontend on localhost. Named volumes keep the database, uploaded originals, and PaddleOCR model cache across restarts. The first build and the first OCR run download dependencies and models. This local stack uses its own storage and database credentials.
+
+If port 3000 is in use, set `$env:CURIO_WEB_PORT = '3107'` before starting and open port 3107 instead. Stop the stack with `docker compose stop` to keep its data.
+
+For a smoke test, upload a PNG with a visible byline, click **Process image**, and open the original. Run `docker compose restart` and open it again. On a Linux Docker engine using cgroup v2, `docker compose exec -T backend cat /sys/fs/cgroup/memory.peak` reports the backend container’s peak memory in bytes since it started.
+
 ## Project layout
 
 - `backend/main.py` assembles the FastAPI app.
