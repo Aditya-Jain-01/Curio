@@ -8,26 +8,51 @@ CURIO is a planned personal knowledge organization application that preserves sc
 
 Save several screenshots recommending the same novel. CURIO aims to show one canonical book record linked to every original screenshot. Ask for the exam question with a particular diagram and retrieve the original image, not just a text answer.
 
-## Planned architecture
+## Architecture
 
-Python/FastAPI, PostgreSQL and pgvector, LlamaIndex, OCR, optional visual understanding, video frame sampling and a React interface. Structured lookup handles exact filters; semantic retrieval handles fuzzy recollection. Audio transcription is not in the current scope.
+Requests flow from the library frontend to a FastAPI controller, then to the business logic and data access layers. PostgreSQL stores records and evidence, and Object Storage or the local filesystem holds the original images. The backend layers share one FastAPI application.
+
+- Route modules parse HTTP requests, call services and translate results into HTTP responses.
+- Services own rules and workflows such as duplicate detection, library search and image processing.
+- Data access modules own SQL, object-storage calls and filesystem reads and writes.
+
+## Planned capabilities
+
+CURIO’s frontend uses Next.js with React and JavaScript, semantic HTML in JSX, and vanilla CSS. Python with FastAPI is the primary backend stack.
+
+Planned capabilities include pgvector, LlamaIndex, OCR, optional visual understanding, and video frame sampling. Structured lookup handles exact filters, while semantic retrieval handles fuzzy recollection. Audio transcription is outside the current scope.
 
 ## Project status
 
 The FastAPI prototype accepts PNG uploads, lists saved items, and retrieves their metadata and original images. With Neon configured, it stores metadata in PostgreSQL and images in Object Storage. New database-backed uploads use SHA-256 to detect exact duplicates.
 
-Run `uv run fastapi dev api.py` for local storage. To use Neon, configure `DATABASE_URL`, the bucket credentials, and `CURIO_STORAGE_BUCKET` in `.env`, then run:
+Run `uv run fastapi dev` from the project root for local storage. FastAPI reads the app entry point from `pyproject.toml`.
+
+For Neon, configure `DATABASE_URL`, the bucket credentials, and `CURIO_STORAGE_BUCKET` in `.env`. Apply the schema before starting the server on a new database.
 
 ```powershell
-uv run --env-file .env python -m curio.database
-uv run --env-file .env fastapi dev api.py
+uv run --env-file .env python -m backend.data_access.database
+uv run --env-file .env fastapi dev
 ```
+
+With FastAPI running, install and start the Next.js library from a second terminal using Node.js 20.9 or newer.
+
+```powershell
+npm ci
+npm run dev
+```
+
+Open [the Next.js library](http://127.0.0.1:3000) to upload and process screenshots and attach them to a book. Book records and image processing require PostgreSQL. Apply the schema with the database command above to add book records to an existing database. Set `CURIO_API_ORIGIN` before starting or building Next.js if FastAPI runs somewhere other than `http://127.0.0.1:8000`. Run `npm run build:web` for the production frontend build.
+
+The [M1 library](http://127.0.0.1:8000/library/) remains available on FastAPI.
 
 ## Project layout
 
-- `api.py` is the development entry point. `src/curio/main.py` assembles the FastAPI app.
-- `src/curio/books/` contains the book lookup. `src/curio/saved_items/` contains the upload and retrieval routes, response schema, and storage behavior.
-- `src/curio/migrations/` contains the numbered PostgreSQL migrations.
+- `backend/main.py` assembles the FastAPI app.
+- `web/next/` contains the Next.js library. `web/legacy/` contains the static M1 library that FastAPI serves at `/library/`.
+- `backend/controllers/` contains HTTP routes and response schemas.
+- `backend/business_logic/` contains book lookup, saved-item workflows, OCR and author extraction.
+- `backend/data_access/` contains PostgreSQL, object storage, local file access and the SQL migrations.
 - `scripts/` contains the learning experiments and manual checks. `fixtures/` contains their sample JSON data.
 
 Run learning scripts from the project root, for example `uv run python scripts/find_book.py "James Dyson"`.
