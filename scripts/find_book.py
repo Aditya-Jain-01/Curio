@@ -1,7 +1,7 @@
 import argparse
 import json
 
-from curio.config import FIXTURES_DIR, IMAGES_DIR
+from backend.config import FIXTURES_DIR, IMAGES_DIR
 
 
 books_path = FIXTURES_DIR / "books.json"

@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CURIO Library</title>
+  <link rel="stylesheet" href="library.css">
+  <script defer src="library.js"></script>
+</head>
+<body>
+  <main>
+    <header><span>CURIO</span><h1>Screenshot library</h1></header>
+    <div class="workspace">
+      <aside>
+        <form id="upload">
+          <h2>Save screenshots</h2>
+          <label for="images">PNG images</label>
+          <input id="images" name="image" type="file" accept="image/png" multiple required>
+          <label for="note">Note (optional)</label>
+          <textarea id="note" name="note" rows="2"></textarea>
+          <button>Save images</button>
+          <p id="upload-status" role="status"></p>
+        </form>
+        <form id="search">
+          <label for="query">Search by note or filename</label>
+          <div class="search-row"><input id="query" name="q" type="search"><button>Search</button></div>
+        </form>
+        <p id="list-status" role="status"></p>
+        <ul id="items"></ul>
+      </aside>
+      <section aria-labelledby="item-title">
+        <h2 id="item-title">Selected item</h2>
+        <p id="item-note"></p>
+        <p id="detail-status" role="status">Choose a saved item to see its images.</p>
+        <div id="pages"></div>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

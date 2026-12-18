@@ -2,7 +2,7 @@ import json
 
 from paddleocr import PaddleOCR
 
-from curio.config import IMAGES_DIR
+from backend.config import IMAGES_DIR
 
 ocr = PaddleOCR(
     lang="en",

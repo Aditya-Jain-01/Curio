@@ -2,7 +2,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from curio.config import IMAGES_DIR
+from backend.config import IMAGES_DIR
 
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".bmp", ".webp"}

@@ -1,0 +1,166 @@
+import logging
+import os
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+from uuid import UUID, uuid4
+
+from botocore.exceptions import BotoCoreError, ClientError
+from psycopg.errors import UniqueViolation
+
+from backend.data_access import database, local_storage, object_storage
+
+
+class DuplicateImageError(Exception):
+    def __init__(self, saved_item_id: UUID):
+        self.saved_item_id = saved_item_id
+        super().__init__("Image already saved")
+
+
+class StorageError(Exception):
+    pass
+
+
+class DatabaseRequiredError(Exception):
+    pass
+
+
+class RepeatedImageError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class _Image:
+    filename: str
+    data: bytes
+    digest: str
+
+
+def _image_name(position: int) -> str:
+    return f"image-{position}.png" if position else "original.png"
+
+
+def _write_cloud(bucket: str, item_id: UUID, images: list[_Image]) -> None:
+    attempted_keys = []
+    try:
+        for position, image in enumerate(images):
+            key = f"{item_id.hex}/{_image_name(position)}"
+            attempted_keys.append(key)
+            object_storage.put_image(bucket, key, image.data)
+    except (BotoCoreError, ClientError) as error:
+        for key in attempted_keys:
+            try:
+                object_storage.delete_image(bucket, key)
+            except (BotoCoreError, ClientError):
+                logging.getLogger(__name__).warning("Could not remove failed upload object %s", key)
+        raise StorageError("Could not save image to storage") from error
+
+
+def save_item_with_images(uploads: list[tuple[str, bytes]], note: str | None) -> dict:
+    images = [_Image(filename, data, sha256(data).hexdigest()) for filename, data in uploads]
+    if len({image.digest for image in images}) != len(images):
+        raise RepeatedImageError("An upload contains the same image more than once")
+
+    item_id = uuid4()
+    metadata = {
+        "saved_item_id": item_id.hex,
+        "original_filename": images[0].filename,
+        "note": note,
+        "images": [
+            {"position": position, "original_filename": image.filename}
+            for position, image in enumerate(images)
+        ],
+    }
+    bucket = os.environ.get("CURIO_STORAGE_BUCKET")
+    image_files = {_image_name(position): image.data for position, image in enumerate(images)}
+    if not database.is_configured():
+        if bucket:
+            raise DatabaseRequiredError("Database required for object storage")
+        local_storage.write_item(item_id, image_files, metadata)
+        return metadata
+
+    try:
+        with database.connect() as connection:
+            database.insert_item(connection, item_id, note)
+            # Take unique-index locks in a consistent order for overlapping batches.
+            for position, image in sorted(enumerate(images), key=lambda entry: entry[1].digest):
+                database.insert_asset(
+                    connection, item_id, position, image.filename,
+                    f"{item_id.hex}/{_image_name(position)}", image.digest,
+                    object_bucket=bucket,
+                )
+            if bucket:
+                _write_cloud(bucket, item_id, images)
+            else:
+                local_storage.write_item(item_id, image_files, None)
+    except UniqueViolation as error:
+        if error.diag.constraint_name != "uq_media_asset_sha256":
+            raise
+        existing_id = database.get_item_id_by_hash(image.digest)
+        if existing_id is None:
+            raise
+        raise DuplicateImageError(existing_id) from error
+
+    return metadata
+
+
+def _with_images(item: dict) -> dict:
+    if "images" not in item:
+        item["images"] = [{"position": 0, "original_filename": item["original_filename"]}]
+    return item
+
+
+def list_items(q: str | None = None):
+    items = [_with_images(item) for item in local_storage.list_metadata()]
+    if database.is_configured():
+        database_items = database.list_items()
+        database_ids = {item["saved_item_id"] for item in database_items}
+        items = database_items + [item for item in items if item["saved_item_id"] not in database_ids]
+
+    query = (q or "").strip().casefold()
+    if not query:
+        return items
+
+    return [
+        item for item in items
+        if query in (item.get("note") or "").casefold()
+        or any(query in image["original_filename"].casefold() for image in item["images"])
+    ]
+
+
+def get_item(saved_item_id: UUID):
+    if database.is_configured():
+        item = database.get_item(saved_item_id)
+        if item is not None:
+            return item
+
+    metadata = local_storage.get_metadata(saved_item_id)
+    return _with_images(metadata) if metadata is not None else None
+
+
+def list_extractions(saved_item_id: UUID):
+    if get_item(saved_item_id) is None:
+        return None
+    if not database.is_configured():
+        return []
+
+    return [
+        {**mention, "image_url": f"/saved-items/{saved_item_id.hex}/images/{mention['position']}"}
+        for mention in database.list_extractions(saved_item_id)
+    ]
+
+
+def get_image(saved_item_id: UUID, position: int = 0) -> bytes | Path | None:
+    item = database.get_item(saved_item_id) if database.is_configured() else None
+    images = item["images"] if item else []
+    asset = next((image for image in images if image["position"] == position), None)
+    if item is not None and asset is None:
+        return None
+    storage_key = asset["storage_key"] if asset else f"{saved_item_id.hex}/{_image_name(position)}"
+    if asset and asset["object_bucket"]:
+        try:
+            return object_storage.get_image(asset["object_bucket"], storage_key)
+        except (BotoCoreError, ClientError) as error:
+            raise StorageError("Could not read image from storage") from error
+
+    return local_storage.get_image_path(storage_key)

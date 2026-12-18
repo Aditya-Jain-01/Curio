@@ -16,8 +16,16 @@ dependencies = [
 ]
 
 [project.scripts]
-curio = "curio:main"
+curio = "backend:main"
 
 [build-system]
 requires = ["uv_build>=0.13.1,<0.14.0"]
 build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-root = ""
+module-name = ["backend", "web"]
+source-exclude = ["/web/next"]
+
+[tool.fastapi]
+entrypoint = "backend.main:app"

@@ -31,6 +31,10 @@ def put_image(bucket: str, key: str, data: bytes) -> None:
     client().put_object(Bucket=bucket, Key=key, Body=data, ContentType="image/png")
 
 
+def delete_image(bucket: str, key: str) -> None:
+    client().delete_object(Bucket=bucket, Key=key)
+
+
 def get_image(bucket: str, key: str) -> bytes | None:
     try:
         result = client().get_object(Bucket=bucket, Key=key)

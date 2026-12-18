@@ -2,7 +2,7 @@ import json
 from pathlib import Path
 import argparse
 
-from curio.config import FIXTURES_DIR
+from backend.config import FIXTURES_DIR
 
 parser=argparse.ArgumentParser()
 

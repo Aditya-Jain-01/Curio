@@ -1,0 +1,55 @@
+from typing import Annotated
+from uuid import UUID
+
+from pydantic import BaseModel, StringConstraints
+
+
+class SavedItemResponse(BaseModel):
+    saved_item_id: str
+    original_filename: str
+    note: str | None
+
+
+class SavedImageResponse(BaseModel):
+    position: int
+    original_filename: str
+
+
+class SavedItemDetail(SavedItemResponse):
+    images: list[SavedImageResponse]
+
+
+class ExtractedMentionResponse(BaseModel):
+    id: UUID
+    kind: str
+    value: str
+    evidence_segment_id: UUID
+    raw_text: str
+    bounding_box: tuple[int, int, int, int] | None
+    media_asset_id: UUID
+    position: int
+    image_url: str
+
+
+BookText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
+
+
+class BookRecordCreate(BaseModel):
+    title: BookText
+    author: BookText | None = None
+
+
+class BookSourceResponse(SavedImageResponse):
+    media_asset_id: UUID
+    saved_item_id: str
+    image_url: str
+
+
+class BookRecordSummary(BaseModel):
+    id: UUID
+    title: str
+    author: str | None
+
+
+class BookRecordResponse(BookRecordSummary):
+    sources: list[BookSourceResponse]
