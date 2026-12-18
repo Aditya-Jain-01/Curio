@@ -41,3 +41,13 @@ def get_book_record(book_id: UUID) -> dict | None:
 def link_book_source(book_id: UUID, saved_item_id: UUID, position: int) -> bool:
     _require_database()
     return book_repository.link_book_source(book_id, saved_item_id, position)
+
+
+def update_book_record(book_id: UUID, title: str, author: str | None) -> dict | None:
+    _require_database()
+    return book_repository.update_book_record(book_id, title, author)
+
+
+def unlink_book_source(book_id: UUID, saved_item_id: UUID, position: int) -> None:
+    _require_database()
+    book_repository.unlink_book_source(book_id, saved_item_id, position)

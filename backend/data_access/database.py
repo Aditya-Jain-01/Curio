@@ -9,7 +9,8 @@ from psycopg.rows import dict_row
 
 ITEM_QUERY = """
     SELECT replace(item.id::text, '-', '') AS saved_item_id,
-           asset.original_filename, item.note,
+           asset.original_filename, item.note, item.title, item.description, item.category,
+           true AS metadata_editable,
            (SELECT jsonb_agg(jsonb_build_object(
                'position', image.position,
                'original_filename', image.original_filename,
@@ -185,6 +186,45 @@ def get_item_id_by_hash(image_hash: str) -> UUID | None:
             (image_hash,),
         ).fetchone()
     return row["saved_content_id"] if row else None
+
+
+def update_item_metadata(item_id: UUID, changes: dict[str, str | None]) -> bool:
+    with connect() as connection:
+        result = connection.execute(
+            """
+            UPDATE curio.saved_content
+            SET title = CASE WHEN %(has_title)s THEN %(title)s ELSE title END,
+                description = CASE WHEN %(has_description)s THEN %(description)s ELSE description END,
+                category = CASE WHEN %(has_category)s THEN %(category)s ELSE category END
+            WHERE id = %(id)s
+            """,
+            {
+                "id": item_id,
+                "has_title": "title" in changes,
+                "title": changes.get("title"),
+                "has_description": "description" in changes,
+                "description": changes.get("description"),
+                "has_category": "category" in changes,
+                "category": changes.get("category"),
+            },
+        )
+    return result.rowcount == 1
+
+
+def list_item_ocr_text(item_id: UUID) -> list[str]:
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT evidence.raw_text
+            FROM curio.media_asset AS asset
+            JOIN curio.evidence_segment AS evidence ON evidence.media_asset_id = asset.id
+            WHERE asset.saved_content_id = %s AND asset.ocr_processed_at IS NOT NULL
+            ORDER BY asset.position, evidence.bounding_box[2], evidence.bounding_box[1], evidence.id
+            LIMIT 60
+            """,
+            (item_id,),
+        ).fetchall()
+    return [row["raw_text"] for row in rows]
 
 
 def migrate() -> None:

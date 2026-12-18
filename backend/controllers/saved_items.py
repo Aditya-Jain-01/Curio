@@ -7,7 +7,13 @@ from fastapi import Path as PathParameter
 from fastapi.responses import FileResponse
 
 from backend.business_logic import ocr, processing, saved_items
-from backend.controllers.schemas import ExtractedMentionResponse, SavedItemDetail, SavedItemResponse
+from backend.controllers.schemas import (
+    ExtractedMentionResponse,
+    SavedItemDetail,
+    SavedItemMetadata,
+    SavedItemResponse,
+    SavedItemSuggestions,
+)
 
 
 router = APIRouter()
@@ -55,8 +61,8 @@ def create_saved_item(
 
 
 @router.get("/saved-items", response_model=list[SavedItemResponse])
-def list_saved_items(q: str | None = None):
-    return saved_items.list_items(q)
+def list_saved_items(q: str | None = None, category: str | None = None):
+    return saved_items.list_items(q, category)
 
 
 @router.get("/saved-items/{saved_item_id}", response_model=SavedItemDetail)
@@ -65,6 +71,25 @@ def get_saved_item(saved_item_id: UUID):
     if item is None:
         raise HTTPException(status_code=404, detail="Saved item not found")
     return item
+
+
+@router.patch("/saved-items/{saved_item_id}", response_model=SavedItemDetail)
+def update_saved_item(saved_item_id: UUID, metadata: SavedItemMetadata):
+    try:
+        item = saved_items.update_metadata(saved_item_id, metadata.model_dump(exclude_unset=True))
+    except saved_items.DatabaseRequiredError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if item is None:
+        raise HTTPException(status_code=404, detail="Database-backed saved item not found")
+    return item
+
+
+@router.get("/saved-items/{saved_item_id}/suggestions", response_model=SavedItemSuggestions)
+def suggest_saved_item_metadata(saved_item_id: UUID):
+    suggestions = saved_items.suggest_metadata(saved_item_id)
+    if suggestions is None:
+        raise HTTPException(status_code=404, detail="Saved item not found")
+    return suggestions
 
 
 @router.get("/saved-items/{saved_item_id}/extractions", response_model=list[ExtractedMentionResponse])

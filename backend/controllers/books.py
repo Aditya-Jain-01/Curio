@@ -50,3 +50,22 @@ def link_book_source(book_id: UUID, saved_item_id: UUID, position: Annotated[int
         raise HTTPException(status_code=503, detail=str(error)) from error
     if not linked:
         raise HTTPException(status_code=404, detail="Book record or saved image not found")
+
+
+@router.put("/book-records/{book_id}", response_model=BookRecordSummary)
+def update_book_record(book_id: UUID, record: BookRecordCreate):
+    try:
+        updated = books.update_book_record(book_id, record.title, record.author)
+    except saved_items.DatabaseRequiredError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Book record not found")
+    return updated
+
+
+@router.delete("/book-records/{book_id}/sources/{saved_item_id}/{position}", status_code=204)
+def unlink_book_source(book_id: UUID, saved_item_id: UUID, position: Annotated[int, Path(ge=0)]):
+    try:
+        books.unlink_book_source(book_id, saved_item_id, position)
+    except saved_items.DatabaseRequiredError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error

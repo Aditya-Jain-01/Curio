@@ -42,7 +42,7 @@ npm ci
 npm run dev
 ```
 
-Open [the Next.js library](http://127.0.0.1:3000) to upload and process screenshots and attach them to a book. Book records and image processing require PostgreSQL. Apply the schema with the database command above to add book records to an existing database. Set `CURIO_API_ORIGIN` before starting or building Next.js if FastAPI runs somewhere other than `http://127.0.0.1:8000`. Run `npm run build:web` for the production frontend build.
+Open [the Next.js library](http://127.0.0.1:3000) to upload and process screenshots, review suggested titles and descriptions, assign categories, and organize book sources. Book records, screenshot metadata, and image processing require PostgreSQL. Apply the schema with the database command above to bring an existing database through migration 007. Set `CURIO_API_ORIGIN` before starting or building Next.js if FastAPI runs somewhere other than `http://127.0.0.1:8000`. Run `npm run build:web` for the production frontend build.
 
 The [M1 library](http://127.0.0.1:8000/library/) remains available on FastAPI.
 
