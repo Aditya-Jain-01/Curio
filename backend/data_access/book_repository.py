@@ -54,6 +54,29 @@ def get_book_record(book_id: UUID) -> dict | None:
         ).fetchone()
 
 
+def update_book_record(book_id: UUID, title: str, author: str | None) -> dict | None:
+    with database.connect() as connection:
+        return connection.execute(
+            """
+            UPDATE curio.book_record SET title = %s, author = %s
+            WHERE id = %s RETURNING id, title, author
+            """,
+            (title, author, book_id),
+        ).fetchone()
+
+
+def unlink_book_source(book_id: UUID, saved_item_id: UUID, position: int) -> None:
+    with database.connect() as connection:
+        connection.execute(
+            """
+            DELETE FROM curio.book_source AS source USING curio.media_asset AS asset
+            WHERE source.book_id = %s AND source.media_asset_id = asset.id
+              AND asset.saved_content_id = %s AND asset.position = %s
+            """,
+            (book_id, saved_item_id, position),
+        )
+
+
 def link_book_source(book_id: UUID, saved_item_id: UUID, position: int) -> bool:
     with database.connect() as connection:
         # Keep both referenced rows available until the link is written.

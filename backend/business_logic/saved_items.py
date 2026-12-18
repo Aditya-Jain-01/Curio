@@ -101,6 +101,7 @@ def save_item_with_images(uploads: list[tuple[str, bytes]], note: str | None) ->
             raise
         raise DuplicateImageError(existing_id) from error
 
+    metadata["metadata_editable"] = True
     return metadata
 
 
@@ -110,7 +111,7 @@ def _with_images(item: dict) -> dict:
     return item
 
 
-def list_items(q: str | None = None):
+def list_items(q: str | None = None, category: str | None = None):
     items = [_with_images(item) for item in local_storage.list_metadata()]
     if database.is_configured():
         database_items = database.list_items()
@@ -118,12 +119,15 @@ def list_items(q: str | None = None):
         items = database_items + [item for item in items if item["saved_item_id"] not in database_ids]
 
     query = (q or "").strip().casefold()
+    category_key = (category or "").strip().casefold()
+    if category_key:
+        items = [item for item in items if (item.get("category") or "").casefold() == category_key]
     if not query:
         return items
 
     return [
         item for item in items
-        if query in (item.get("note") or "").casefold()
+        if any(query in (item.get(field) or "").casefold() for field in ("note", "title", "description"))
         or any(query in image["original_filename"].casefold() for image in item["images"])
     ]
 
@@ -148,6 +152,33 @@ def list_extractions(saved_item_id: UUID):
         {**mention, "image_url": f"/saved-items/{saved_item_id.hex}/images/{mention['position']}"}
         for mention in database.list_extractions(saved_item_id)
     ]
+
+
+def update_metadata(saved_item_id: UUID, changes: dict[str, str | None]) -> dict | None:
+    if not database.is_configured():
+        raise DatabaseRequiredError("Database required for editing screenshot metadata")
+    if not database.update_item_metadata(saved_item_id, changes):
+        return None
+    return database.get_item(saved_item_id)
+
+
+def suggest_metadata(saved_item_id: UUID) -> dict | None:
+    item = get_item(saved_item_id)
+    if item is None:
+        return None
+    title = description = None
+    if database.is_configured() and (not item.get("title") or not item.get("description")):
+        lines = dict()
+        for raw in database.list_item_ocr_text(saved_item_id):
+            line = " ".join(raw.split())
+            if sum(character.isalpha() for character in line) >= 3:
+                lines.setdefault(line.casefold(), line)
+        excerpts = list(lines.values())
+        if excerpts and not item.get("title"):
+            title = excerpts[0][:100].rstrip()
+        if len(excerpts) > 1 and not item.get("description"):
+            description = " ".join(excerpts[1:4])[:280].rstrip()
+    return {"title": title, "description": description}
 
 
 def get_image(saved_item_id: UUID, position: int = 0) -> bytes | Path | None:

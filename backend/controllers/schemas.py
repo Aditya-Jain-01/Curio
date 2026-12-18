@@ -4,10 +4,22 @@ from uuid import UUID
 from pydantic import BaseModel, StringConstraints
 
 
-class SavedItemResponse(BaseModel):
+class SavedItemMetadata(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)] | None = None
+    description: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)] | None = None
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)] | None = None
+
+
+class SavedItemSuggestions(BaseModel):
+    title: str | None
+    description: str | None
+
+
+class SavedItemResponse(SavedItemMetadata):
     saved_item_id: str
     original_filename: str
     note: str | None
+    metadata_editable: bool = False
 
 
 class SavedImageResponse(BaseModel):
