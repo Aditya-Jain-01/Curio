@@ -2,6 +2,14 @@
   "name": "curio-build",
   "private": true,
   "scripts": {
-    "build": "uv build && uv run --no-sync python -m compileall -q api.py src/curio scripts"
+    "build": "uv build && uv run --no-sync python -m compileall -q backend scripts",
+    "dev": "next dev web/next --hostname 127.0.0.1",
+    "build:web": "next build web/next",
+    "start": "next start web/next --hostname 127.0.0.1"
+  },
+  "dependencies": {
+    "next": "^16.5.3",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }
