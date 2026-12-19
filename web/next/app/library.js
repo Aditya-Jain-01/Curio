@@ -1,45 +1,26 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { findBookMatches } from "./book-matches.mjs";
+import { ItemFolders } from "./folders";
+import ItemAssistant from "./item-assistant";
+import { request, useResource } from "./resources";
 
 const savedItems = "/saved-items";
 const bookRecords = "/book-records";
+export const mediaLabels = {
+  note: "Note",
+  image: "Image",
+  video: "Video",
+  youtube_video: "YouTube video",
+  youtube_short: "YouTube Short",
+  instagram_reel: "Instagram Reel",
+  article: "Article",
+  link: "Link",
+};
 
-async function request(path, options) {
-  const response = await fetch(`/api${path}`, { cache: "no-store", ...options });
-  if (response.status === 204) return null;
-  const data = await response.json().catch(() => null);
-  if (response.ok && data !== null) return data;
-  const detail = data?.detail;
-  const message = typeof detail === "string" ? detail : detail?.message;
-  throw Object.assign(new Error(message || `Request failed (${response.status}).`), { detail });
-}
-
-function useResource(path) {
-  const [resource, setResource] = useState(null);
-  const [revision, setRevision] = useState(0);
-
-  useEffect(() => {
-    if (!path) return;
-    const controller = new AbortController();
-    request(path, { signal: controller.signal }).then(
-      (data) => {
-        if (!controller.signal.aborted) setResource({ path, data });
-      },
-      (error) => {
-        if (!controller.signal.aborted) setResource({ path, error: error.message });
-      },
-    );
-    return () => controller.abort();
-  }, [path, revision]);
-
-  return {
-    data: path && resource?.path === path ? resource.data : null,
-    error: path && resource?.path === path ? resource.error : null,
-    reload: () => setRevision((value) => value + 1),
-  };
-}
+export { request, useResource } from "./resources";
 
 function Feedback({ message, error = false }) {
   return <p className="feedback" role={error ? "alert" : "status"}>{message}</p>;
@@ -49,29 +30,30 @@ function OriginalLink({ path }) {
   return <a href={`/api${path}`} target="_blank" rel="noreferrer">Open original</a>;
 }
 
-function ScreenshotMetadata({ item, suggestions, onSave, busy }) {
+function ItemMetadata({ item, suggestions, onSave, busy }) {
   const fields = ["title", "description", "category"];
-  const [draft, setDraft] = useState(() => Object.fromEntries(
-    fields.map((field) => [field, item[field] ?? ""]),
-  ));
+  const [edits, setEdits] = useState({});
+  const draft = Object.fromEntries(fields.map((field) => [field, edits[field] ?? item[field] ?? ""]));
+  const tags = edits.tags ?? item.tags.join(", ");
   const hasSuggestions = ["title", "description"].some((field) => (
     !draft[field].trim() && suggestions?.[field]
   ));
 
   function change(event) {
     const { name, value } = event.target;
-    setDraft((current) => ({ ...current, [name]: value }));
+    setEdits((current) => ({ ...current, [name]: value }));
   }
 
   return (
     <details className="edit-details">
-      <summary>{hasSuggestions ? "Review OCR suggestions" : "Edit screenshot details"}</summary>
-      <form onSubmit={(event) => {
+      <summary>{hasSuggestions ? "Review OCR suggestions" : "Edit item details"}</summary>
+      <form onSubmit={async (event) => {
         event.preventDefault();
         const changes = Object.fromEntries(fields
-          .map((field) => [field, draft[field].trim() || null])
-          .filter(([field, value]) => value !== (item[field] ?? null)));
-        onSave(changes);
+          .filter((field) => field in edits)
+          .map((field) => [field, draft[field].trim() || null]));
+        if ("tags" in edits) changes.tags = splitTags(tags);
+        if (await onSave(changes)) setEdits({});
       }}>
         <label htmlFor="screenshot-title">Display title</label>
         <input id="screenshot-title" name="title" value={draft.title} onChange={change} maxLength={500} disabled={busy} />
@@ -79,12 +61,15 @@ function ScreenshotMetadata({ item, suggestions, onSave, busy }) {
         <textarea id="screenshot-description" name="description" value={draft.description} onChange={change} maxLength={2000} rows={3} disabled={busy} />
         <label htmlFor="screenshot-category">Category</label>
         <input id="screenshot-category" name="category" value={draft.category} onChange={change} maxLength={80} disabled={busy} />
+        <label htmlFor="item-tags">Tags (comma-separated)</label>
+        <input id="item-tags" name="tags" value={tags} onChange={change} disabled={busy} />
         <div className="actions">
           {hasSuggestions && (
-            <button className="secondary" type="button" disabled={busy} onClick={() => setDraft((current) => ({
+            <button className="secondary" type="button" disabled={busy} onClick={() => setEdits((current) => ({
               ...current,
-              title: current.title.trim() ? current.title : suggestions.title ?? "",
-              description: current.description.trim() ? current.description : suggestions.description ?? "",
+              ...Object.fromEntries(["title", "description"]
+                .filter((field) => !draft[field].trim() && suggestions[field])
+                .map((field) => [field, suggestions[field]])),
             }))}>
               Use OCR suggestions
             </button>
@@ -96,10 +81,16 @@ function ScreenshotMetadata({ item, suggestions, onSave, busy }) {
   );
 }
 
-function ScreenshotPage({ image, path, mentions, book, isLinked, onAttach, onProcessed, bookBusy }) {
+function splitTags(value) {
+  return value.split(",").map((tag) => tag.trim()).filter(Boolean);
+}
+
+function ScreenshotPage({ image, path, mentions, book, isLinked, onAttach, onProcessed, bookBusy, zoom, match }) {
   const [result, setResult] = useState(null);
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
+  const [dimensions, setDimensions] = useState(null);
+  const regionElement = useRef(null);
 
   async function process() {
     setProcessing(true);
@@ -115,13 +106,31 @@ function ScreenshotPage({ image, path, mentions, book, isLinked, onAttach, onPro
   }
 
   const visibleMentions = result ?? mentions;
+  const box = match?.position === image.position ? match.bounding_box : null;
   const attachLabel = isLinked ? "Attached" : "Attach to selected book";
 
+  useEffect(() => {
+    if (box && dimensions) regionElement.current?.scrollIntoView({ block: "center", inline: "nearest" });
+  }, [box, dimensions]);
+
   return (
-    <article className="screenshot-page">
+    <article className="screenshot-page" id={`item-image-${image.position}`} tabIndex={-1}>
       <h3>{image.original_filename}</h3>
-      <div className="preview">
-        <img src={`/api${path}`} alt={image.original_filename} loading="lazy" />
+      <div className="preview item-preview">
+        <div className="image-stage" style={{ width: `${zoom}%` }}>
+          <img src={`/api${path}`} alt={image.original_filename} loading="lazy" onLoad={(event) => {
+            const { naturalWidth, naturalHeight } = event.currentTarget;
+            setDimensions([naturalWidth, naturalHeight]);
+          }} />
+          {box && dimensions && (
+            <span ref={regionElement} className="ocr-region" role="img" aria-label={`Extracted match: ${match.raw_text}`} style={{
+              left: `${100 * box[0] / dimensions[0]}%`,
+              top: `${100 * box[1] / dimensions[1]}%`,
+              width: `${100 * (box[2] - box[0]) / dimensions[0]}%`,
+              height: `${100 * (box[3] - box[1]) / dimensions[1]}%`,
+            }} />
+          )}
+        </div>
       </div>
       <div className="actions">
         <OriginalLink path={path} />
@@ -150,52 +159,35 @@ function ScreenshotPage({ image, path, mentions, book, isLinked, onAttach, onPro
   );
 }
 
-export default function Library() {
-  const [searchText, setSearchText] = useState("");
-  const [query, setQuery] = useState("");
-  const [categoryText, setCategoryText] = useState("");
-  const [category, setCategory] = useState("");
-  const [itemId, setItemId] = useState("");
+export default function Library({ initialItemId = "", returnHref = "/", booksOnly = false, matchedQuery = "", matchedRegion = "" }) {
+  const itemId = initialItemId;
   const [bookId, setBookId] = useState("");
-  const [uploading, setUploading] = useState(false);
-  const [uploadStatus, setUploadStatus] = useState(null);
+  const [tab, setTab] = useState(matchedQuery || matchedRegion ? "Extracted text" : "Details");
+  const [citedRegion, setCitedRegion] = useState("");
+  const [zoom, setZoom] = useState(100);
+  const [copyStatus, setCopyStatus] = useState("");
   const [bookBusy, setBookBusy] = useState(false);
   const [bookStatus, setBookStatus] = useState(null);
   const [suggestedBook, setSuggestedBook] = useState(null);
   const [metadataBusy, setMetadataBusy] = useState(false);
   const [metadataStatus, setMetadataStatus] = useState(null);
 
-  const items = useResource(`${savedItems}?${new URLSearchParams({ q: query, category })}`);
+  const items = useResource(tab === "Related" && !booksOnly ? savedItems : null);
   const itemPath = itemId ? `${savedItems}/${itemId}` : null;
-  const item = useResource(itemPath);
-  const extractions = useResource(itemPath ? `${itemPath}/extractions` : null);
-  const suggestions = useResource(item.data?.metadata_editable ? `${itemPath}/suggestions` : null);
+  const item = useResource(itemPath, true);
+  const isImage = item.data?.kind === "image";
+  const extractions = useResource(isImage ? `${itemPath}/extractions` : null);
+  const extractedText = useResource(isImage ? `${itemPath}/text` : null);
+  const suggestions = useResource(isImage && item.data.metadata_editable ? `${itemPath}/suggestions` : null);
   const books = useResource(bookRecords);
   const book = useResource(bookId ? `${bookRecords}/${bookId}` : null);
-
-  async function upload(event) {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const body = new FormData(form);
-    setUploading(true);
-    setUploadStatus(null);
-    try {
-      const saved = await request(savedItems, { method: "POST", body });
-      form.reset();
-      setItemId(saved.saved_item_id);
-      setSearchText("");
-      setQuery("");
-      setCategoryText("");
-      setCategory("");
-      items.reload();
-      setUploadStatus({ message: "Screenshots saved." });
-    } catch (error) {
-      if (error.detail?.saved_item_id) setItemId(error.detail.saved_item_id);
-      setUploadStatus({ message: error.message, error: true });
-    } finally {
-      setUploading(false);
+  const enrichmentStatus = item.data?.enrichment_status;
+  const reloadExtractedText = extractedText.reload;
+  useEffect(() => {
+    if (isImage && ["complete", "unavailable", "failed"].includes(enrichmentStatus)) {
+      reloadExtractedText();
     }
-  }
+  }, [isImage, enrichmentStatus, reloadExtractedText]);
 
   async function createBook(event) {
     event.preventDefault();
@@ -254,7 +246,7 @@ export default function Library() {
   }
 
   async function saveMetadata(changes) {
-    if (!Object.keys(changes).length) return;
+    if (!Object.keys(changes).length) return true;
     setMetadataBusy(true);
     setMetadataStatus(null);
     try {
@@ -264,11 +256,13 @@ export default function Library() {
         body: JSON.stringify(changes),
       });
       item.reload();
-      items.reload();
+      window.dispatchEvent(new Event("curio:saved-items-changed"));
       suggestions.reload();
-      setMetadataStatus({ itemId, message: "Screenshot details saved." });
+      setMetadataStatus({ itemId, message: "Item details saved." });
+      return true;
     } catch (error) {
       setMetadataStatus({ itemId, message: error.message, error: true });
+      return false;
     } finally {
       setMetadataBusy(false);
     }
@@ -312,88 +306,117 @@ export default function Library() {
     }
   }
 
-  return (
-    <div className="workspace">
-      <aside className="panel inbox" aria-labelledby="saved-heading">
-        <h2 id="saved-heading">Saved screenshots</h2>
-        <form onSubmit={upload}>
-          <label htmlFor="images">Add PNG screenshots</label>
-          <input id="images" name="image" type="file" accept="image/png" multiple required />
-          <label htmlFor="note">Note <span>(optional)</span></label>
-          <textarea id="note" name="note" rows={2} />
-          <button disabled={uploading}>{uploading ? "Saving…" : "Save screenshots"}</button>
-          {uploadStatus && <Feedback {...uploadStatus} />}
-        </form>
-        <form
-          className="search"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setQuery(searchText.trim());
-            setCategory(categoryText.trim());
-          }}
-        >
-          <label htmlFor="search">Search screenshots</label>
-          <div className="actions">
-            <input id="search" type="search" value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Title, note or filename" />
-          </div>
-          <label htmlFor="category-filter">Filter by category</label>
-          <input id="category-filter" value={categoryText} onChange={(event) => setCategoryText(event.target.value)} />
-          <button className="secondary">Search</button>
-        </form>
-        {items.error && <Feedback message={items.error} error />}
-        {!items.error && !items.data && <Feedback message="Loading screenshots…" />}
-        {items.data?.length === 0 && <p>{query || category ? "No matching screenshots." : "No screenshots yet."}</p>}
-        <ul className="saved-list">
-          {items.data?.map((saved) => (
-            <li key={saved.saved_item_id}>
-              <button aria-current={itemId === saved.saved_item_id} onClick={() => setItemId(saved.saved_item_id)}>
-                {saved.title || saved.note || saved.original_filename}
-                {saved.category && <small className="saved-category">{saved.category}</small>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      </aside>
+  const data = item.data;
+  const fromSearch = returnHref.startsWith("/search");
+  const activeRegion = citedRegion || matchedRegion;
+  const region = activeRegion ? extractedText.data?.find((entry) => entry.id === activeRegion) : null;
+  const original = data?.images[0];
+  const title = data?.title || data?.original_filename || "Saved item";
+  const related = (items.data ?? []).filter((candidate) => (
+    candidate.saved_item_id !== itemId && data &&
+    ((data.category && candidate.category?.toLowerCase() === data.category.toLowerCase()) ||
+      candidate.tags?.some((tag) => data.tags.some((sourceTag) => sourceTag.toLowerCase() === tag.toLowerCase())))
+  ));
 
-      <section className="panel viewer" aria-labelledby="selected-heading">
-        <h2 id="selected-heading">Selected screenshot</h2>
-        {!itemId && <p>Choose a saved screenshot or upload a PNG.</p>}
-        {item.error && <Feedback message={item.error} error />}
-        {itemId && !item.data && !item.error && <Feedback message="Loading screenshot…" />}
-        {item.data?.title && <h3>{item.data.title}</h3>}
-        {item.data?.description && <p>{item.data.description}</p>}
-        {item.data?.note && <p className="item-note">{item.data.note}</p>}
-        {item.data?.metadata_editable && (
-          <ScreenshotMetadata
-            key={JSON.stringify([itemId, item.data.title, item.data.description, item.data.category])}
-            item={item.data}
-            suggestions={suggestions.data}
-            onSave={saveMetadata}
-            busy={metadataBusy}
-          />
-        )}
-        {suggestions.error && <Feedback message={suggestions.error} error />}
-        {metadataStatus?.itemId === itemId && <Feedback {...metadataStatus} />}
-        {extractions.error && <Feedback message={extractions.error} error />}
-        {item.data?.images.map((image) => (
-          <ScreenshotPage
-            key={`${itemId}/${image.position}`}
-            image={image}
-            path={`${itemPath}/images/${image.position}`}
-            mentions={extractions.data?.filter((mention) => mention.position === image.position) ?? []}
-            book={book.data}
-            isLinked={book.data?.sources.some((source) => (
-              source.saved_item_id === itemId && source.position === image.position
-            ))}
-            onAttach={attach}
-            onProcessed={suggestions.reload}
-            bookBusy={bookBusy}
-          />
-        ))}
-      </section>
+  async function copyExtracted() {
+    try {
+      await navigator.clipboard.writeText(extractedText.data.map((entry) => entry.raw_text).join("\n"));
+      setCopyStatus("Copied extracted text.");
+    } catch {
+      setCopyStatus("Could not copy. Select the text and copy it manually.");
+    }
+  }
+
+  return (
+    <div className={booksOnly ? "books-screen" : `viewer-screen${fromSearch ? " search-reader" : ""}`}>
+      {!booksOnly && (
+        <>
+          <header className="viewer-toolbar">
+            <Link href={returnHref} scroll={fromSearch ? false : undefined} className={fromSearch ? "reader-return" : undefined}>← Back to {fromSearch ? "Search" : returnHref.startsWith("/explore") ? "Explore" : returnHref.startsWith("/ask") ? "Ask" : returnHref.startsWith("/collections") ? "Collections" : "Library"}</Link>
+            <h1>{title}</h1>
+            {data?.category && <span className="status-chip">{data.category}</span>}
+            {original && <div className="viewer-actions">
+              <button className="secondary" type="button" aria-label="Zoom out" onClick={() => setZoom((value) => Math.max(50, value - 25))} disabled={zoom === 50}>−</button>
+              <output aria-label="Image zoom">{zoom}%</output>
+              <button className="secondary" type="button" aria-label="Zoom in" onClick={() => setZoom((value) => Math.min(250, value + 25))} disabled={zoom === 250}>+</button>
+              <button className="secondary" type="button" onClick={() => setZoom(100)}>Fit</button>
+              <a className="toolbar-link" href={`/api${itemPath}/images/${original.position}`} download={original.original_filename}>Download original</a>
+            </div>}
+          </header>
+          {item.error && <Feedback message={item.error} error />}
+          {!data && !item.error && <Feedback message="Loading item…" />}
+          {data && <div className="viewer-grid">
+            <section className="viewer-stage" aria-label="Source preview">
+              {data.note && <p className="panel item-note" id="item-original-note" tabIndex={-1}>{data.note}</p>}
+              {data.url && <p className="panel"><a href={data.url} target="_blank" rel="noreferrer">Open original</a></p>}
+              {data.images.map((image) => (
+                <ScreenshotPage
+                  key={`${itemId}/${image.position}`}
+                  image={image}
+                  path={`${itemPath}/images/${image.position}`}
+                  mentions={extractions.data?.filter((mention) => mention.position === image.position) ?? []}
+                  book={book.data}
+                  isLinked={book.data?.sources.some((source) => source.saved_item_id === itemId && source.position === image.position)}
+                  onAttach={attach}
+                  onProcessed={() => { extractions.reload(); extractedText.reload(); suggestions.reload(); }}
+                  bookBusy={bookBusy}
+                  zoom={zoom}
+                  match={region}
+                />
+              ))}
+            </section>
+            <aside className="panel viewer-inspector" aria-label="Item inspector">
+              <div className="workspace-nav inspector-tabs" role="group" aria-label="Inspector view">
+                {["Details", "Extracted text", "Related", "Ask"].map((value) => (
+                  <button type="button" key={value} className={tab === value ? "" : "secondary"} aria-pressed={tab === value} onClick={() => setTab(value)}>{value}</button>
+                ))}
+              </div>
+              {tab === "Ask" && <ItemAssistant item={data} extractedText={extractedText} onCite={setCitedRegion} />}
+              {tab === "Details" && <>
+                <h2>Source metadata</h2>
+                <p>{mediaLabels[data.media_type]}</p>
+                {data.description && <p>{data.description}</p>}
+                {data.tags.length > 0 && (
+                  <nav className="collection-tabs item-tag-links" aria-label="Item tags">
+                    {data.tags.map((tag) => <Link key={tag} href={`/library?${new URLSearchParams({ tag })}`}>{tag}</Link>)}
+                  </nav>
+                )}
+                {["pending", "processing"].includes(enrichmentStatus) && <Feedback message="Preparing item details…" />}
+                {enrichmentStatus === "unavailable" && <Feedback message="No source text available for an automatic description." />}
+                {enrichmentStatus === "failed" && <Feedback message="Automatic description failed. You can add one in item details." />}
+                {data.metadata_editable && <ItemMetadata key={itemId} item={data} suggestions={suggestions.data} onSave={saveMetadata} busy={metadataBusy} />}
+                {data.metadata_editable && <ItemFolders itemId={itemId} />}
+                {suggestions.error && <Feedback message={suggestions.error} error />}
+                {metadataStatus?.itemId === itemId && <Feedback {...metadataStatus} />}
+              </>}
+              {tab === "Extracted text" && <>
+                <h2>Extracted text</h2>
+                {extractedText.error && <Feedback message={extractedText.error} error />}
+                {isImage && !extractedText.data && !extractedText.error && <Feedback message="Loading extracted text…" />}
+                {!!extractedText.data?.length && <button type="button" className="secondary" onClick={copyExtracted}>Copy all</button>}
+                {copyStatus && <Feedback message={copyStatus} />}
+                {!extractedText.data?.length && data.description && <p className="result-excerpt">{data.description}</p>}
+                {extractedText.data?.length === 0 && !data.description && <p>Process the image to look for supported text.</p>}
+                {matchedRegion && extractedText.data && !region && <p>The matching region is no longer available.</p>}
+                {!isImage && !data.description && <p>No extracted text is available for this source.</p>}
+                <ul className="mentions">{extractedText.data?.map((entry) => (
+                  <li key={entry.id} aria-current={entry.id === activeRegion ? "true" : undefined}>{entry.raw_text}</li>
+                ))}</ul>
+              </>}
+              {tab === "Related" && <>
+                <h2>Related items</h2>
+                {items.error && <Feedback message={items.error} error />}
+                {!items.data && !items.error && <Feedback message="Loading related items…" />}
+                {items.data && !related.length && <p>No items share a collection or tag with this source.</p>}
+                <ul className="related-items">{related.map((entry) => <li key={entry.saved_item_id}><Link href={`/items/${entry.saved_item_id}`}>{entry.title || entry.original_filename || entry.note || entry.url}</Link></li>)}</ul>
+              </>}
+            </aside>
+          </div>}
+        </>
+      )}
 
       <section className="panel books" aria-labelledby="books-heading">
-        <h2 id="books-heading">Books</h2>
+        {booksOnly ? <h1 id="books-heading">Books</h1> : <h2 id="books-heading">Books</h2>}
         <label htmlFor="book-select">Select a book</label>
         <select
           id="book-select"

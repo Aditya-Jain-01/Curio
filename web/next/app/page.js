@@ -1,13 +1,5 @@
-import Library from "./library";
+import Browse from "./browse";
 
-export default function Home() {
-  return (
-    <main className="shell">
-      <header className="masthead">
-        <span className="wordmark">CURIO</span>
-        <h1>Screenshot library</h1>
-      </header>
-      <Library />
-    </main>
-  );
+export default async function Home({ searchParams }) {
+  return <Browse filters={await searchParams} home />;
 }
