@@ -20,6 +20,9 @@ services:
     environment:
       DATABASE_URL: postgresql://curio:curio@db:5432/curio
       CURIO_UPLOADS_DIR: /var/lib/curio/uploads
+      CURIO_ENRICHMENT_ENABLED: "1"
+      CURIO_OLLAMA_URL: ${CURIO_OLLAMA_URL:-http://host.docker.internal:11434}
+      CURIO_OLLAMA_MODEL: ${CURIO_OLLAMA_MODEL:-}
     command: ["sh", "-c", "python -m backend.data_access.database && exec uvicorn backend.main:app --host 0.0.0.0 --port 8000"]
     depends_on:
       db:

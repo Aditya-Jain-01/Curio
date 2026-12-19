@@ -60,6 +60,24 @@ If port 3000 is in use, set `$env:CURIO_WEB_PORT = '3107'` before starting and o
 
 For a smoke test, upload a PNG with a visible byline, click **Process image**, and open the original. Run `docker compose restart` and open it again. On a Linux Docker engine using cgroup v2, `docker compose exec -T backend cat /sys/fs/cgroup/memory.peak` reports the backend container’s peak memory in bytes since it started.
 
+### Automatic descriptions
+
+Compose starts the enrichment worker with the API. New notes and PNGs can receive descriptions from their saved text or OCR while the original is already available in the library. With no local model configured, CURIO uses a short excerpt from that evidence. A heading or description you enter takes precedence over background results.
+
+To use a local Ollama model, set `CURIO_OLLAMA_MODEL` to a model already installed on your Ollama server, then run `docker compose up --build`. Compose uses `http://host.docker.internal:11434` by default. Set `CURIO_OLLAMA_URL` if your local server is reachable from the backend container at another address. [Ollama Chat API](https://docs.ollama.com/api/chat)
+
+New links retain their original URL and recognized source type. Fetching article text and video captions is a follow-up to the note and image workflow.
+
+### Try Groq with synthetic examples
+
+Preview the three fictional inputs with `node scripts/evaluate_groq_enrichment.mjs`. The preview runs offline. For a live experiment, set `GROQ_API_KEY` and `GROQ_MODEL` in your ignored `.env` file and choose a chat model that supports JSON output. Then run:
+
+```powershell
+node --env-file=.env scripts/evaluate_groq_enrichment.mjs --live
+```
+
+The script sends only its built-in fictional examples. Adding a Groq key does not connect Groq to the app or its background worker. [Groq API documentation](https://console.groq.com/docs/openai)
+
 ## Project layout
 
 - `backend/main.py` assembles the FastAPI app.

@@ -28,6 +28,7 @@ fixtures/personal/
 *.db
 *.sqlite
 *.sqlite3
+/ui-ux
 
 # Local OCR / model caches
 .paddleocr/
@@ -36,3 +37,4 @@ fixtures/personal/
 # OS & editor
 .DS_Store
 Thumbs.db
+
