@@ -3,6 +3,7 @@ import os
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
+from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
@@ -56,13 +57,15 @@ def _write_cloud(bucket: str, item_id: UUID, images: list[_Image]) -> None:
         raise StorageError("Could not save image to storage") from error
 
 
-def save_item_with_images(uploads: list[tuple[str, bytes]], note: str | None) -> dict:
+def save_item_with_images(uploads: list[tuple[str, bytes]], note: str | None, details: dict | None = None) -> dict:
+    details = details or {}
     images = [_Image(filename, data, sha256(data).hexdigest()) for filename, data in uploads]
     if len({image.digest for image in images}) != len(images):
         raise RepeatedImageError("An upload contains the same image more than once")
 
     item_id = uuid4()
     metadata = {
+        **details,
         "saved_item_id": item_id.hex,
         "original_filename": images[0].filename,
         "note": note,
@@ -81,7 +84,7 @@ def save_item_with_images(uploads: list[tuple[str, bytes]], note: str | None) ->
 
     try:
         with database.connect() as connection:
-            database.insert_item(connection, item_id, note)
+            database.insert_item(connection, item_id, note, **details)
             # Take unique-index locks in a consistent order for overlapping batches.
             for position, image in sorted(enumerate(images), key=lambda entry: entry[1].digest):
                 database.insert_asset(
@@ -102,34 +105,87 @@ def save_item_with_images(uploads: list[tuple[str, bytes]], note: str | None) ->
         raise DuplicateImageError(existing_id) from error
 
     metadata["metadata_editable"] = True
+    metadata["enrichment_status"] = "pending"
     return metadata
 
 
+def store_batch_image(connection, item_id: UUID, filename: str, data: bytes, digest: str) -> None:
+    bucket = os.environ.get("CURIO_STORAGE_BUCKET")
+    name = _image_name(0)
+    key = f"{item_id.hex}/{name}"
+    database.insert_item(connection, item_id, None)
+    database.insert_asset(connection, item_id, 0, filename, key, digest, object_bucket=bucket)
+    if bucket:
+        _write_cloud(bucket, item_id, [_Image(filename, data, digest)])
+    else:
+        try:
+            local_storage.replace_capture_image(item_id, name, data)
+        except OSError as error:
+            raise StorageError("Could not save image to storage") from error
+
+
+def save_text_item(kind, note, url, details):
+    if not database.is_configured():
+        raise DatabaseRequiredError("Database required for saving notes and links")
+    item_id = uuid4()
+    fallback = urlsplit(url).hostname if url else next(line.strip() for line in note.splitlines() if line.strip())
+    fallback = fallback[:500].rstrip()
+    with database.connect() as connection:
+        database.insert_item(connection, item_id, note, kind=kind, url=url, fallback_title=fallback, **details)
+    return {
+        **details, "saved_item_id": item_id.hex, "kind": kind, "note": note, "url": url,
+        "title": details.get("title") or fallback, "original_filename": None, "images": [],
+        "metadata_editable": True, "enrichment_status": "pending",
+    }
+
+
 def _with_images(item: dict) -> dict:
-    if "images" not in item:
+    if item.get("kind", "image") == "image" and "images" not in item:
         item["images"] = [{"position": 0, "original_filename": item["original_filename"]}]
     return item
 
 
-def list_items(q: str | None = None, category: str | None = None):
-    items = [_with_images(item) for item in local_storage.list_metadata()]
-    if database.is_configured():
-        database_items = database.list_items()
+def list_items(q: str | None = None, category: str | None = None, tag: str | None = None, folder_id: UUID | None = None):
+    items = [_with_images(item) for item in local_storage.list_metadata()] if folder_id is None else []
+    database_enabled = database.is_configured()
+    if database_enabled:
+        database_items = database.list_items(folder_id) if folder_id else database.list_items()
         database_ids = {item["saved_item_id"] for item in database_items}
         items = database_items + [item for item in items if item["saved_item_id"] not in database_ids]
 
-    query = (q or "").strip().casefold()
+    term = (q or "").strip()
+    query = term.casefold()
     category_key = (category or "").strip().casefold()
     if category_key:
         items = [item for item in items if (item.get("category") or "").casefold() == category_key]
+    tag_key = " ".join((tag or "").split()).casefold()
+    if tag_key:
+        items = [
+            item for item in items
+            if any(" ".join(label.split()).casefold() == tag_key for label in item.get("tags", []))
+        ]
     if not query:
         return items
 
-    return [
-        item for item in items
-        if any(query in (item.get(field) or "").casefold() for field in ("note", "title", "description"))
-        or any(query in image["original_filename"].casefold() for image in item["images"])
-    ]
+    ocr_matches = database.search_item_ocr_evidence(term) if database_enabled else {}
+    results = []
+    for item in items:
+        ocr_match = ocr_matches.get(item["saved_item_id"])
+        if ocr_match is not None:
+            results.append({**item, "ocr_match": ocr_match})
+        elif (
+            any(query in (item.get(field) or "").casefold() for field in ("note", "title", "description"))
+            or any(query in tag.casefold() for tag in item.get("tags", []))
+            or any(query in image["original_filename"].casefold() for image in item["images"])
+        ):
+            results.append(item)
+    return results
+
+
+def list_extracted_text(saved_item_id: UUID) -> list[dict] | None:
+    if get_item(saved_item_id) is None:
+        return None
+    return database.list_item_ocr_evidence(saved_item_id) if database.is_configured() else []
 
 
 def get_item(saved_item_id: UUID):
@@ -154,9 +210,9 @@ def list_extractions(saved_item_id: UUID):
     ]
 
 
-def update_metadata(saved_item_id: UUID, changes: dict[str, str | None]) -> dict | None:
+def update_metadata(saved_item_id: UUID, changes: dict) -> dict | None:
     if not database.is_configured():
-        raise DatabaseRequiredError("Database required for editing screenshot metadata")
+        raise DatabaseRequiredError("Database required for editing saved item metadata")
     if not database.update_item_metadata(saved_item_id, changes):
         return None
     return database.get_item(saved_item_id)

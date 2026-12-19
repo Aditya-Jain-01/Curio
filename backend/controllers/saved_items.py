@@ -5,10 +5,14 @@ from uuid import UUID
 from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
 from fastapi import Path as PathParameter
 from fastapi.responses import FileResponse
+from pydantic import ValidationError
 
 from backend.business_logic import ocr, processing, saved_items
 from backend.controllers.schemas import (
     ExtractedMentionResponse,
+    ExtractedTextResponse,
+    LinkCapture,
+    NoteCapture,
     SavedItemDetail,
     SavedItemMetadata,
     SavedItemResponse,
@@ -26,6 +30,15 @@ IMAGE_RESPONSES = {
 }
 
 
+def read_png(upload: UploadFile) -> bytes:
+    data = upload.file.read(MAX_IMAGE_BYTES + 1)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Image exceeds 5 MiB")
+    if not data.startswith(PNG_SIGNATURE):
+        raise HTTPException(status_code=415, detail="Expected a PNG upload")
+    return data
+
+
 @router.post(
     "/saved-items",
     status_code=201,
@@ -35,18 +48,21 @@ IMAGE_RESPONSES = {
 def create_saved_item(
     image: Annotated[list[UploadFile], File(min_length=1, max_length=MAX_IMAGES_PER_ITEM)],
     note: Annotated[str | None, Form()] = None,
+    title: Annotated[str | None, Form()] = None,
+    description: Annotated[str | None, Form()] = None,
+    category: Annotated[str | None, Form()] = None,
+    tags: Annotated[list[str] | None, Form()] = None,
 ):
+    try:
+        metadata = SavedItemMetadata(title=title, description=description, category=category, tags=tags or [])
+    except ValidationError as error:
+        raise HTTPException(status_code=422, detail=error.errors(include_context=False)) from error
     uploads = []
     for upload in image:
-        data = upload.file.read(MAX_IMAGE_BYTES + 1)
-        if len(data) > MAX_IMAGE_BYTES:
-            raise HTTPException(status_code=413, detail="Image exceeds 5 MiB")
-        if not data.startswith(PNG_SIGNATURE):
-            raise HTTPException(status_code=415, detail="Expected a PNG upload")
-        uploads.append((upload.filename or "image.png", data))
+        uploads.append((upload.filename or "image.png", read_png(upload)))
 
     try:
-        return saved_items.save_item_with_images(uploads, note)
+        return saved_items.save_item_with_images(uploads, note, metadata.model_dump(exclude_none=True))
     except saved_items.RepeatedImageError as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except saved_items.DuplicateImageError as error:
@@ -60,9 +76,27 @@ def create_saved_item(
         raise HTTPException(status_code=502, detail=str(error)) from error
 
 
+def _save_text(kind, note, url, payload):
+    details = payload.model_dump(exclude={"note", "url"}, exclude_unset=True)
+    try:
+        return saved_items.save_text_item(kind, note, url, details)
+    except saved_items.DatabaseRequiredError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+
+
+@router.post("/saved-items/notes", status_code=201, response_model=SavedItemDetail)
+def create_note(payload: NoteCapture):
+    return _save_text("note", payload.note, None, payload)
+
+
+@router.post("/saved-items/links", status_code=201, response_model=SavedItemDetail)
+def create_link(payload: LinkCapture):
+    return _save_text("link", payload.note, payload.url, payload)
+
+
 @router.get("/saved-items", response_model=list[SavedItemResponse])
-def list_saved_items(q: str | None = None, category: str | None = None):
-    return saved_items.list_items(q, category)
+def list_saved_items(q: str | None = None, category: str | None = None, tag: str | None = None, folder: UUID | None = None):
+    return saved_items.list_items(q, category, tag, folder)
 
 
 @router.get("/saved-items/{saved_item_id}", response_model=SavedItemDetail)
@@ -98,6 +132,14 @@ def get_saved_item_extractions(saved_item_id: UUID):
     if extractions is None:
         raise HTTPException(status_code=404, detail="Saved item not found")
     return extractions
+
+
+@router.get("/saved-items/{saved_item_id}/text", response_model=list[ExtractedTextResponse])
+def get_saved_item_text(saved_item_id: UUID):
+    regions = saved_items.list_extracted_text(saved_item_id)
+    if regions is None:
+        raise HTTPException(status_code=404, detail="Saved item not found")
+    return regions
 
 
 @router.post(

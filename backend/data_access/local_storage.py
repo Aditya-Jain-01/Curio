@@ -25,6 +25,16 @@ def list_metadata() -> list[dict]:
     ]
 
 
+def replace_capture_image(item_id: UUID, name: str, data: bytes) -> None:
+    UPLOADS_PATH.mkdir(exist_ok=True)
+    target = UPLOADS_PATH / item_id.hex
+    target.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=UPLOADS_PATH) as staging:
+        image = Path(staging) / name
+        image.write_bytes(data)
+        image.replace(target / name)
+
+
 def get_metadata(item_id: UUID) -> dict | None:
     path = UPLOADS_PATH / item_id.hex / "metadata.json"
     try:

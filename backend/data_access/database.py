@@ -10,17 +10,20 @@ from psycopg.rows import dict_row
 ITEM_QUERY = """
     SELECT replace(item.id::text, '-', '') AS saved_item_id,
            asset.original_filename, item.note, item.title, item.description, item.category,
+           item.kind, item.url, item.tags,
+           job.status AS enrichment_status,
            true AS metadata_editable,
-           (SELECT jsonb_agg(jsonb_build_object(
+           COALESCE((SELECT jsonb_agg(jsonb_build_object(
                'position', image.position,
                'original_filename', image.original_filename,
                'storage_key', image.storage_key,
                'object_bucket', image.object_bucket
            ) ORDER BY image.position)
-            FROM curio.media_asset AS image WHERE image.saved_content_id = item.id) AS images
+            FROM curio.media_asset AS image WHERE image.saved_content_id = item.id), '[]'::jsonb) AS images
     FROM curio.saved_content AS item
-    JOIN curio.media_asset AS asset
+    LEFT JOIN curio.media_asset AS asset
       ON asset.saved_content_id = item.id AND asset.position = 0
+    LEFT JOIN curio.enrichment_job AS job ON job.saved_content_id = item.id
 """
 
 
@@ -32,10 +35,21 @@ def connect():
     return psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10, row_factory=dict_row)
 
 
-def insert_item(connection, item_id: UUID, note: str | None) -> None:
+def insert_item(connection, item_id: UUID, note: str | None, *,
+                kind="image", url=None, title=None, description=None, category=None, tags=None,
+                fallback_title=None) -> None:
     connection.execute(
-        "INSERT INTO curio.saved_content (id, note) VALUES (%s, %s)",
-        (item_id, note),
+        """
+        INSERT INTO curio.saved_content
+            (id, note, kind, url, title, description, category, tags,
+             title_user_owned, description_user_owned, category_user_owned)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        """,
+        (item_id, note, kind, url, title or fallback_title, description, category, tags or [],
+         title is not None, description is not None, category is not None),
+    )
+    connection.execute(
+        "INSERT INTO curio.enrichment_job (saved_content_id) VALUES (%s)", (item_id,)
     )
 
 
@@ -169,9 +183,18 @@ def store_ocr_evidence(asset_id: UUID, regions: list[tuple[str, tuple[int, int, 
     return True
 
 
-def list_items():
+def list_items(folder_id: UUID | None = None):
     with connect() as connection:
-        return connection.execute(ITEM_QUERY + " ORDER BY item.created_at DESC, item.id").fetchall()
+        order = " ORDER BY item.created_at DESC, item.id"
+        if folder_id is None:
+            return connection.execute(ITEM_QUERY + order).fetchall()
+        return connection.execute(
+            ITEM_QUERY + """
+            JOIN curio.folder_item AS membership
+              ON membership.saved_item_id = item.id AND membership.folder_id = %s
+            """ + order,
+            (folder_id,),
+        ).fetchall()
 
 
 def get_item(item_id: UUID):
@@ -188,14 +211,18 @@ def get_item_id_by_hash(image_hash: str) -> UUID | None:
     return row["saved_content_id"] if row else None
 
 
-def update_item_metadata(item_id: UUID, changes: dict[str, str | None]) -> bool:
+def update_item_metadata(item_id: UUID, changes: dict) -> bool:
     with connect() as connection:
         result = connection.execute(
             """
             UPDATE curio.saved_content
             SET title = CASE WHEN %(has_title)s THEN %(title)s ELSE title END,
                 description = CASE WHEN %(has_description)s THEN %(description)s ELSE description END,
-                category = CASE WHEN %(has_category)s THEN %(category)s ELSE category END
+                category = CASE WHEN %(has_category)s THEN %(category)s ELSE category END,
+                tags = CASE WHEN %(has_tags)s THEN %(tags)s::text[] ELSE tags END,
+                title_user_owned = title_user_owned OR %(has_title)s,
+                description_user_owned = description_user_owned OR %(has_description)s,
+                category_user_owned = category_user_owned OR %(has_category)s
             WHERE id = %(id)s
             """,
             {
@@ -206,16 +233,22 @@ def update_item_metadata(item_id: UUID, changes: dict[str, str | None]) -> bool:
                 "description": changes.get("description"),
                 "has_category": "category" in changes,
                 "category": changes.get("category"),
+                "has_tags": "tags" in changes,
+                "tags": changes.get("tags", []),
             },
         )
     return result.rowcount == 1
 
 
 def list_item_ocr_text(item_id: UUID) -> list[str]:
+    return [row["raw_text"] for row in list_item_ocr_evidence(item_id)]
+
+
+def list_item_ocr_evidence(item_id: UUID) -> list[dict]:
     with connect() as connection:
         rows = connection.execute(
             """
-            SELECT evidence.raw_text
+            SELECT evidence.id, evidence.raw_text, asset.position, evidence.bounding_box
             FROM curio.media_asset AS asset
             JOIN curio.evidence_segment AS evidence ON evidence.media_asset_id = asset.id
             WHERE asset.saved_content_id = %s AND asset.ocr_processed_at IS NOT NULL
@@ -224,7 +257,26 @@ def list_item_ocr_text(item_id: UUID) -> list[str]:
             """,
             (item_id,),
         ).fetchall()
-    return [row["raw_text"] for row in rows]
+    return rows
+
+
+def search_item_ocr_evidence(query: str) -> dict[str, dict]:
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT DISTINCT ON (asset.saved_content_id)
+                   asset.saved_content_id, evidence.id, evidence.raw_text,
+                   asset.position, evidence.bounding_box
+            FROM curio.media_asset AS asset
+            JOIN curio.evidence_segment AS evidence ON evidence.media_asset_id = asset.id
+            WHERE asset.ocr_processed_at IS NOT NULL
+              AND strpos(lower(evidence.raw_text), lower(%s)) > 0
+            ORDER BY asset.saved_content_id, asset.position,
+                     evidence.bounding_box[2], evidence.bounding_box[1], evidence.id
+            """,
+            (query,),
+        ).fetchall()
+    return {row["saved_content_id"].hex: row for row in rows}
 
 
 def migrate() -> None:
