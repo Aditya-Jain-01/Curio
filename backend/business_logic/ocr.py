@@ -1,8 +1,13 @@
+from functools import cache
 from pathlib import Path
+from threading import Lock
 from uuid import UUID
 
 from backend.business_logic import saved_items
 from backend.data_access import database, local_storage
+
+
+_prediction_lock = Lock()
 
 
 class SavedImageNotFoundError(ValueError):
@@ -13,16 +18,11 @@ class InvalidImageError(ValueError):
     pass
 
 
-def recognize(data: bytes) -> list[tuple[str, tuple[int, int, int, int]]]:
-    import cv2
-    import numpy as np
+@cache
+def _get_reader():
     from paddleocr import PaddleOCR
 
-    pixels = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
-    if pixels is None:
-        raise InvalidImageError("Could not decode the saved image")
-
-    reader = PaddleOCR(
+    return PaddleOCR(
         lang="en",
         device="cpu",
         enable_mkldnn=False,
@@ -30,12 +30,25 @@ def recognize(data: bytes) -> list[tuple[str, tuple[int, int, int, int]]]:
         use_doc_unwarping=False,
         use_textline_orientation=False,
     )
+
+
+def recognize(data: bytes) -> list[tuple[str, tuple[int, int, int, int]]]:
+    import cv2
+    import numpy as np
+
+    pixels = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if pixels is None:
+        raise InvalidImageError("Could not decode the saved image")
+
     regions = []
-    for result in reader.predict(pixels):
-        for text, box in zip(result["rec_texts"], result["rec_boxes"], strict=True):
-            if text.strip():
-                left, top, right, bottom = map(int, box)
-                regions.append((text, (left, top, right, bottom)))
+    # Serialize model initialization and inference. One predictor serves the
+    # process, even when users process several pages at the same time.
+    with _prediction_lock:
+        for result in _get_reader().predict(pixels):
+            for text, box in zip(result["rec_texts"], result["rec_boxes"], strict=True):
+                if text.strip():
+                    left, top, right, bottom = map(int, box)
+                    regions.append((text, (left, top, right, bottom)))
     return regions
 
 
