@@ -6,7 +6,8 @@ from urllib.request import Request, urlopen
 
 from backend.business_logic import ocr
 from backend.business_logic.media_types import detect_media_type
-from backend.data_access import database, enrichment_repository
+from backend.business_logic.tag_automation import rule_suggestion, suggest_tags
+from backend.data_access import automation_repository, database, enrichment_repository
 
 
 logger = logging.getLogger(__name__)
@@ -84,9 +85,16 @@ def process_next(provider=propose):
             enrichment_repository.finish(job, "unavailable")
             return True
         title, description, method = provider(text[:6000])
+        excerpt = text[:6000]
+        automatic = rule_suggestion(excerpt, item["tags"], automation_repository.get_rule(enabled_only=True))
+        rule_tags = [automatic["tag"]] if automatic else []
+        tag_suggestions = ([automatic] if automatic else []) + suggest_tags(
+            excerpt, enrichment_repository.tag_vocabulary(), item["tags"] + rule_tags,
+        )
         enrichment_repository.finish(
             job, "complete" if title or description else "unavailable",
             title=title, description=description, provenance={"method": method, "sources": refs},
+            tag_suggestions=tag_suggestions[:3],
         )
     except Exception as error:
         logger.warning("Enrichment job failed (%s)", type(error).__name__)

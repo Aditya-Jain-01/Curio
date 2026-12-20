@@ -1,13 +1,14 @@
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, File, Form, HTTPException, Response, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Query, Response, UploadFile
 from fastapi import Path as PathParameter
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
 from backend.business_logic import ocr, processing, saved_items
+from backend.data_access import database, enrichment_repository
 from backend.controllers.schemas import (
     ExtractedMentionResponse,
     ExtractedTextResponse,
@@ -95,8 +96,16 @@ def create_link(payload: LinkCapture):
 
 
 @router.get("/saved-items", response_model=list[SavedItemResponse])
-def list_saved_items(q: str | None = None, category: str | None = None, tag: str | None = None, folder: UUID | None = None):
-    return saved_items.list_items(q, category, tag, folder)
+def list_saved_items(q: str | None = None, category: str | None = None, tag: str | None = None,
+                     folder: UUID | None = None, review: Literal["tags"] | None = None):
+    return saved_items.list_items(q, category, tag, folder, review_tags=review == "tags")
+
+
+@router.delete("/saved-items/{saved_item_id}/tag-suggestions", status_code=204)
+def dismiss_tag_suggestion(saved_item_id: UUID, tag: Annotated[str, Query(min_length=1, max_length=80)]):
+    if not database.is_configured():
+        raise HTTPException(503, "Database required for reviewing tag suggestions")
+    enrichment_repository.dismiss_tag_suggestion(saved_item_id, tag)
 
 
 @router.get("/saved-items/{saved_item_id}", response_model=SavedItemDetail)

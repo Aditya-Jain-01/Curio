@@ -145,7 +145,8 @@ def _with_images(item: dict) -> dict:
     return item
 
 
-def list_items(q: str | None = None, category: str | None = None, tag: str | None = None, folder_id: UUID | None = None):
+def list_items(q: str | None = None, category: str | None = None, tag: str | None = None,
+               folder_id: UUID | None = None, review_tags: bool = False):
     items = [_with_images(item) for item in local_storage.list_metadata()] if folder_id is None else []
     database_enabled = database.is_configured()
     if database_enabled:
@@ -164,6 +165,8 @@ def list_items(q: str | None = None, category: str | None = None, tag: str | Non
             item for item in items
             if any(" ".join(label.split()).casefold() == tag_key for label in item.get("tags", []))
         ]
+    if review_tags:
+        items = [item for item in items if _has_pending_tag_suggestions(item)]
     if not query:
         return items
 
@@ -180,6 +183,14 @@ def list_items(q: str | None = None, category: str | None = None, tag: str | Non
         ):
             results.append(item)
     return results
+
+
+def _has_pending_tag_suggestions(item: dict) -> bool:
+    current_tags = {tag.casefold() for tag in item.get("tags", [])}
+    return any(
+        suggestion["tag"].casefold() not in current_tags
+        for suggestion in item.get("tag_suggestions", [])
+    )
 
 
 def list_extracted_text(saved_item_id: UUID) -> list[dict] | None:

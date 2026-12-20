@@ -12,6 +12,7 @@ ITEM_QUERY = """
            asset.original_filename, item.note, item.title, item.description, item.category,
            item.kind, item.url, item.tags,
            job.status AS enrichment_status,
+           COALESCE(job.tag_suggestions, '[]'::jsonb) AS tag_suggestions,
            true AS metadata_editable,
            COALESCE((SELECT jsonb_agg(jsonb_build_object(
                'position', image.position,

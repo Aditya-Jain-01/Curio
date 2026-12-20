@@ -85,8 +85,14 @@ class SavedImageResponse(BaseModel):
     original_filename: str
 
 
+class TagSuggestion(BaseModel):
+    tag: str
+    excerpt: str
+
+
 class SavedItemDetail(SavedItemResponse):
     images: list[SavedImageResponse]
+    tag_suggestions: list[TagSuggestion] = Field(default_factory=list)
 
 
 class ExtractedMentionResponse(BaseModel):

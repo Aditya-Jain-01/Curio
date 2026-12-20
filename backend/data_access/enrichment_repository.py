@@ -33,16 +33,39 @@ def claim():
         ).fetchone()
 
 
-def finish(job, status, *, title=None, description=None, category=None, provenance=None):
+def tag_vocabulary():
+    with database.connect() as conn:
+        rows = conn.execute("SELECT DISTINCT unnest(tags) AS tag FROM curio.saved_content ORDER BY tag").fetchall()
+        return [row["tag"] for row in rows]
+
+
+def dismiss_tag_suggestion(item_id, tag):
+    with database.connect() as conn:
+        conn.execute(
+            """
+            UPDATE curio.enrichment_job AS job
+            SET tag_suggestions = (
+                SELECT COALESCE(jsonb_agg(suggestion.value ORDER BY suggestion.ordinality), '[]'::jsonb)
+                FROM jsonb_array_elements(job.tag_suggestions) WITH ORDINALITY AS suggestion
+                WHERE suggestion.value ->> 'tag' <> %s
+            )
+            WHERE job.saved_content_id = %s
+            """,
+            (tag, item_id),
+        )
+
+
+def finish(job, status, *, title=None, description=None, category=None, provenance=None, tag_suggestions=None):
     with database.connect() as conn:
         result = conn.execute(
             """
             UPDATE curio.enrichment_job
-            SET status = %s, lease_until = NULL, evidence_refs = %s
+            SET status = %s, lease_until = NULL, evidence_refs = %s, tag_suggestions = %s
             WHERE saved_content_id = %s AND attempts = %s
               AND status = 'processing' AND lease_until > now()
             """,
-            (status, Jsonb(provenance) if provenance else None, job["saved_content_id"], job["attempts"]),
+            (status, Jsonb(provenance) if provenance else None, Jsonb(tag_suggestions or []),
+             job["saved_content_id"], job["attempts"]),
         )
         if result.rowcount != 1:
             return False
