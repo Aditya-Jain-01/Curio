@@ -1,0 +1,26 @@
+[
+  {
+    "title": "Invention",
+    "author": "James Dyson",
+    "image": "image.png"
+  },
+  {
+    "title": "Pure Invention",
+    "subtitle": "How Japan Made the Modern World",
+    "author": "Matt Alt",
+    "title_evidence": [
+      "PURE",
+      "INVENTION"
+    ],
+    "subtitle_evidence": [
+      "HOW JAPAN",
+      "MADE THE",
+      "MODERN",
+      "WORLD"
+    ],
+    "author_evidence": [
+      "MATT ALT"
+    ],
+    "image": "Screenshot 2026-12-02 172105.png"
+  }
+]

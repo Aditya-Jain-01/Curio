@@ -2,11 +2,11 @@
 
 **A multimodal digital memory palace for the things you save.**
 
-CURIO is a planned personal knowledge organization application that preserves screenshots, videos and web links, extracts useful information and makes the original content easy to rediscover. Instead of manually sorting screenshots into folders, users can browse intelligent collections or search by meaning.
+Curio is a personal knowledge agent for finding and understanding saved material. It preserves original images, notes, and links. Today, image search uses OCR text. The planned agent uses an LLM to interpret natural-language queries and ground results in saved evidence, with vision for matches based on image content.
 
 ## Example
 
-Save several screenshots recommending the same novel. CURIO aims to show one canonical book record linked to every original screenshot. Ask for the exam question with a particular diagram and retrieve the original image, not just a text answer.
+Ask Curio to find the screenshot recommending a novel or the exam question with a diagram you remember. Both are examples of the same image retrieval workflow. A match should let you reopen the original.
 
 ## Architecture
 
@@ -43,7 +43,7 @@ npm ci
 npm run dev
 ```
 
-Open [the Next.js library](http://127.0.0.1:3000) to upload and process screenshots, review suggested titles and descriptions, assign categories, and organize book sources. Book records, screenshot metadata, and image processing require PostgreSQL. Apply the schema with the database command above to bring an existing database through migration 007. Set `CURIO_API_ORIGIN` before starting or building Next.js if FastAPI runs somewhere other than `http://127.0.0.1:8000`. In `frontend/`, run `npm test` for the JavaScript tests and `npm run build` for the production frontend build. Run `uv build` from the repository root to package the Python backend.
+Open [the Next.js library](http://127.0.0.1:3000) to upload and process screenshots, review suggested titles and descriptions, and assign categories. Search accepts words or phrases across saved items, including OCR text. Apply the schema with the database command above before using PostgreSQL-backed features. Set `CURIO_API_ORIGIN` before starting or building Next.js if FastAPI runs somewhere other than `http://127.0.0.1:8000`. In `frontend/`, run `npm test` for the JavaScript tests and `npm run build` for the production frontend build. Run `uv build` from the repository root to package the Python backend.
 
 The [M1 library](http://127.0.0.1:8000/library/) remains available on FastAPI.
 
@@ -71,10 +71,10 @@ New links retain their original URL and recognized source type. Fetching article
 
 ### Try Groq with synthetic examples
 
-Preview the three fictional inputs with `node scripts/evaluate_groq_enrichment.mjs`. The preview runs offline. For a live experiment, set `GROQ_API_KEY` and `GROQ_MODEL` in your ignored `.env` file and choose a chat model that supports JSON output. Then run:
+Preview the three fictional inputs with `node backend/scripts/evaluate_groq_enrichment.mjs`. The preview runs offline. For a live experiment, set `GROQ_API_KEY` and `GROQ_MODEL` in your ignored `.env` file and choose a chat model that supports JSON output. Then run:
 
 ```powershell
-node --env-file=.env scripts/evaluate_groq_enrichment.mjs --live
+node --env-file=.env backend/scripts/evaluate_groq_enrichment.mjs --live
 ```
 
 The script sends only its built-in fictional examples. Adding a Groq key does not connect Groq to the app or its background worker. [Groq API documentation](https://console.groq.com/docs/openai)
@@ -86,9 +86,15 @@ The script sends only its built-in fictional examples. Adding a Groq key does no
 - `backend/controllers/` contains HTTP routes and response schemas.
 - `backend/business_logic/` contains book lookup, saved-item workflows, OCR and author extraction.
 - `backend/data_access/` contains PostgreSQL, object storage, local file access and the SQL migrations.
-- `scripts/` contains the learning experiments and manual checks. `fixtures/` contains their sample JSON data.
+- `backend/scripts/` contains learning experiments and manual backend tools. The book extraction example lives in `backend/scripts/examples/book_extraction/`.
+- Existing book titles and authors linked to saved images remain searchable through general Search. The result opens the saved item.
 
-Run learning scripts from the project root, for example `uv run python scripts/find_book.py "James Dyson"`.
+Run these commands from the project root:
+
+```powershell
+uv run --env-file .env python -m backend.scripts.check_db
+uv run --env-file .env python -m backend.scripts.search_saved_items "workshop diagram"
+```
 
 ## Documentation
 

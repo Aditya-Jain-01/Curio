@@ -20,7 +20,7 @@ if (args.length === 0) {
     process.exitCode = 1;
   }
 } else {
-  console.error("Usage: node scripts/evaluate_groq_enrichment.mjs [--live]");
+  console.error("Usage: node backend/scripts/evaluate_groq_enrichment.mjs [--live]");
   process.exitCode = 1;
 }
 
