@@ -8,7 +8,6 @@ from fastapi.staticfiles import StaticFiles
 from backend.business_logic import enrichment
 from backend.config import LIBRARY_PATH
 from backend.controllers.automation import router as automation_router
-from backend.controllers.books import router as books_router
 from backend.controllers.capture import router as capture_router
 from backend.controllers.folders import router as folders_router
 from backend.controllers.saved_items import router as saved_items_router
@@ -27,7 +26,6 @@ async def lifespan(app):
 
 app = FastAPI(lifespan=lifespan)
 app.include_router(automation_router)
-app.include_router(books_router)
 app.include_router(capture_router)
 app.include_router(folders_router)
 app.include_router(saved_items_router)

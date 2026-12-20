@@ -74,7 +74,7 @@ class CaptureContractTest(TestCase):
         from tempfile import TemporaryDirectory
 
         from backend.data_access import local_storage
-        from test_book_sources import make_png
+        from test_saved_item_sources import make_png
 
         if not database.is_configured():
             self.skipTest("Set DATABASE_URL to run PostgreSQL integration tests")

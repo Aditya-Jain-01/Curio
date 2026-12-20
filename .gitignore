@@ -24,7 +24,6 @@ node_modules/
 data/
 uploads/
 media/
-fixtures/personal/
 *.db
 *.sqlite
 *.sqlite3

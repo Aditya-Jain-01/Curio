@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from backend.data_access import database, local_storage
 from backend.main import app
-from test_book_sources import make_png
+from test_saved_item_sources import make_png
 
 
 class CaptureBatchContractTest(unittest.TestCase):

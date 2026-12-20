@@ -280,6 +280,25 @@ def search_item_ocr_evidence(query: str) -> dict[str, dict]:
     return {row["saved_content_id"].hex: row for row in rows}
 
 
+def search_linked_metadata(query: str, item_ids: list[UUID]) -> dict[str, str]:
+    """Find existing catalog metadata linked to saved images."""
+    with connect() as connection:
+        rows = connection.execute(
+            """
+            SELECT DISTINCT ON (asset.saved_content_id)
+                   asset.saved_content_id, concat_ws(' ', record.title, record.author) AS match
+            FROM curio.media_asset AS asset
+            JOIN curio.book_source AS source ON source.media_asset_id = asset.id
+            JOIN curio.book_record AS record ON record.id = source.book_id
+            WHERE asset.saved_content_id = ANY(%s::uuid[])
+              AND strpos(lower(concat_ws(' ', record.title, record.author)), lower(%s)) > 0
+            ORDER BY asset.saved_content_id, asset.position, record.id
+            """,
+            (item_ids, query),
+        ).fetchall()
+    return {row["saved_content_id"].hex: row["match"] for row in rows}
+
+
 def migrate() -> None:
     url = os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL")
     if not url:

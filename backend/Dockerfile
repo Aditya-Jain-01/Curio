@@ -17,7 +17,6 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-ins
 
 COPY backend/ backend/
 COPY frontend/legacy/ frontend/legacy/
-COPY fixtures/books.json fixtures/books.json
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev \
     && useradd --create-home --uid 10001 curio \
     && install -d -o curio -g curio /var/lib/curio/uploads /home/curio/.paddlex

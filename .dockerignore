@@ -4,8 +4,7 @@
 !README.md
 !backend/
 !backend/**
-!fixtures/
-!fixtures/books.json
+backend/scripts/
 !frontend/
 !frontend/package.json
 !frontend/package-lock.json

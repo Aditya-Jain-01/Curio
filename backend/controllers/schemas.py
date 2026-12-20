@@ -73,6 +73,7 @@ class SavedItemResponse(SavedItemMetadata):
     metadata_editable: bool = False
     enrichment_status: Literal["pending", "processing", "complete", "unavailable", "failed"] | None = None
     ocr_match: ExtractedTextResponse | None = None
+    linked_match: str | None = None
 
     @computed_field
     @property
@@ -105,27 +106,3 @@ class ExtractedMentionResponse(BaseModel):
     media_asset_id: UUID
     position: int
     image_url: str
-
-
-BookText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)]
-
-
-class BookRecordCreate(BaseModel):
-    title: BookText
-    author: BookText | None = None
-
-
-class BookSourceResponse(SavedImageResponse):
-    media_asset_id: UUID
-    saved_item_id: str
-    image_url: str
-
-
-class BookRecordSummary(BaseModel):
-    id: UUID
-    title: str
-    author: str | None
-
-
-class BookRecordResponse(BookRecordSummary):
-    sources: list[BookSourceResponse]

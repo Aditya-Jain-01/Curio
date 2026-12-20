@@ -34,6 +34,7 @@ function excerpt(item, query) {
     ["Extracted text (OCR)", item.ocr_match?.raw_text],
     ["Note", item.note], ["Description", item.description], ["Title", item.title],
     ["Filename", item.original_filename], ["Tags", item.tags?.join(", ")],
+    ["Category", item.category], ["URL", item.url], ["Linked metadata", item.linked_match],
   ];
   for (const [label, value] of fields) {
     const index = value?.toLowerCase().indexOf(query.toLowerCase()) ?? -1;
@@ -138,7 +139,6 @@ export default function Browse({ filters = {}, search = false, collections = fal
             <Link href={href("/library", { category: "inbox", folder: "", review: "" })} aria-current={category === "inbox" ? "page" : undefined}>Inbox{all.data ? ` ${all.data.filter((item) => !item.category).length}` : ""}</Link>
             {isLibrary && <Link href="/library?review=tags" aria-current={review ? "page" : undefined}>Review tags</Link>}
             {categories.map((name) => <Link key={name} href={href(path, { category: name, folder: "", review: "" })} aria-current={category === name ? "page" : undefined}>{name}</Link>)}
-            {collections && <Link href="/books">Books</Link>}
           </nav>
         )}
         <form className="browse-search" key={q} action="/search">

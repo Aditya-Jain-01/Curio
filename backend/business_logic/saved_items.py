@@ -149,6 +149,7 @@ def list_items(q: str | None = None, category: str | None = None, tag: str | Non
                folder_id: UUID | None = None, review_tags: bool = False):
     items = [_with_images(item) for item in local_storage.list_metadata()] if folder_id is None else []
     database_enabled = database.is_configured()
+    database_ids = set()
     if database_enabled:
         database_items = database.list_items(folder_id) if folder_id else database.list_items()
         database_ids = {item["saved_item_id"] for item in database_items}
@@ -171,17 +172,24 @@ def list_items(q: str | None = None, category: str | None = None, tag: str | Non
         return items
 
     ocr_matches = database.search_item_ocr_evidence(term) if database_enabled else {}
+    linked_ids = [UUID(item["saved_item_id"]) for item in items
+                  if item["saved_item_id"] in database_ids and item["saved_item_id"] not in ocr_matches]
+    linked_matches = database.search_linked_metadata(term, linked_ids) if linked_ids else {}
     results = []
     for item in items:
-        ocr_match = ocr_matches.get(item["saved_item_id"])
+        item_id = item["saved_item_id"]
+        ocr_match = ocr_matches.get(item_id)
         if ocr_match is not None:
             results.append({**item, "ocr_match": ocr_match})
         elif (
-            any(query in (item.get(field) or "").casefold() for field in ("note", "title", "description"))
+            any(query in (item.get(field) or "").casefold()
+                for field in ("note", "title", "description", "category", "url", "original_filename"))
             or any(query in tag.casefold() for tag in item.get("tags", []))
             or any(query in image["original_filename"].casefold() for image in item["images"])
         ):
             results.append(item)
+        elif item_id in linked_matches:
+            results.append({**item, "linked_match": linked_matches[item_id]})
     return results
 
 
