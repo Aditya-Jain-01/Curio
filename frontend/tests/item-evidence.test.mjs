@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findItemEvidence } from "../web/next/app/item-evidence.mjs";
+import { findItemEvidence } from "../app/item-evidence.mjs";
 
 test("cites exact saved note text without using generated metadata", () => {
   const item = { note: "Keep the coastal birds checklist.\nReview it on Friday.",

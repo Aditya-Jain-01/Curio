@@ -1,5 +1,5 @@
 import { performance } from "node:perf_hooks";
-import { findBookMatches } from "../web/next/app/book-matches.mjs";
+import { findBookMatches } from "../frontend/app/book-matches.mjs";
 
 const records = [
   { id: "1", title: "The Quiet Map", author: "Rina Vale" },

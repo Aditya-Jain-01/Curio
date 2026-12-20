@@ -59,12 +59,14 @@ export default function Browse({ filters = {}, search = false, collections = fal
   const sort = ["oldest", "title"].includes(filters.sort) ? filters.sort : "newest";
   const path = search ? "/search" : collections ? "/collections" : home ? "/" : "/library";
   const isLibrary = path === "/library";
+  const review = isLibrary && filters.review === "tags" ? "tags" : "";
   const folders = useResource(isLibrary || search ? "/folders" : null);
   const all = useResource("/saved-items");
   const searchParams = new URLSearchParams();
   if (q) searchParams.set("q", q);
   if (tag) searchParams.set("tag", tag);
   if (folder) searchParams.set("folder", folder);
+  if (review) searchParams.set("review", review);
   const matching = useResource(searchParams.size ? `/saved-items?${searchParams}` : null);
   const source = searchParams.size ? matching : all;
   const searchInput = useRef(null);
@@ -102,7 +104,7 @@ export default function Browse({ filters = {}, search = false, collections = fal
   if (sort === "title") entries.sort((a, b) => sourceTitle(a).localeCompare(sourceTitle(b)));
 
   function href(nextPath, overrides = {}) {
-    const params = new URLSearchParams(Object.entries({ q, category, kind, tag, folder, view: view === "grid" ? "" : view, sort: sort === "newest" ? "" : sort, ...overrides }).filter(([, value]) => value));
+    const params = new URLSearchParams(Object.entries({ q, category, kind, tag, folder, review, view: view === "grid" ? "" : view, sort: sort === "newest" ? "" : sort, ...overrides }).filter(([, value]) => value));
     if (batch && params.get("category") === "inbox") params.set("batch", batch);
     return params.size ? `${nextPath}?${params}` : nextPath;
   }
@@ -119,7 +121,7 @@ export default function Browse({ filters = {}, search = false, collections = fal
   }
 
   const selectedFolder = folders.data?.find((entry) => entry.id === folder);
-  const title = search ? "Search" : collections ? "Collections" : folder ? selectedFolder?.name || "Folder" :
+  const title = review ? "Tag review" : search ? "Search" : collections ? "Collections" : folder ? selectedFolder?.name || "Folder" :
     category === "inbox" ? "Inbox" : category || (home ? "Home" : "Library");
   const origin = search ? "search" : collections ? "collections" : home ? "home" : "library";
   const itemLink = (item, extras) => href(`/items/${encodeURIComponent(item.saved_item_id)}`, { from: origin, ...extras });
@@ -132,9 +134,10 @@ export default function Browse({ filters = {}, search = false, collections = fal
       <div className="browse-tools">
         {!search && (
           <nav className="collection-tabs" aria-label="Library views">
-            <Link href={href(path, { category: "", folder: "" })} aria-current={!category && !folder ? "page" : undefined}>{collections ? "All collections" : "Recent"}</Link>
-            <Link href={href("/library", { category: "inbox", folder: "" })} aria-current={category === "inbox" ? "page" : undefined}>Inbox{all.data ? ` ${all.data.filter((item) => !item.category).length}` : ""}</Link>
-            {categories.map((name) => <Link key={name} href={href(path, { category: name, folder: "" })} aria-current={category === name ? "page" : undefined}>{name}</Link>)}
+            <Link href={href(path, { category: "", folder: "", review: "" })} aria-current={!category && !folder && !review ? "page" : undefined}>{collections ? "All collections" : "Recent"}</Link>
+            <Link href={href("/library", { category: "inbox", folder: "", review: "" })} aria-current={category === "inbox" ? "page" : undefined}>Inbox{all.data ? ` ${all.data.filter((item) => !item.category).length}` : ""}</Link>
+            {isLibrary && <Link href="/library?review=tags" aria-current={review ? "page" : undefined}>Review tags</Link>}
+            {categories.map((name) => <Link key={name} href={href(path, { category: name, folder: "", review: "" })} aria-current={category === name ? "page" : undefined}>{name}</Link>)}
             {collections && <Link href="/books">Books</Link>}
           </nav>
         )}
@@ -177,12 +180,16 @@ export default function Browse({ filters = {}, search = false, collections = fal
           </select>
         )}
       </div>
+      {review && <div className="actions">
+        <button className="secondary" type="button" onClick={source.reload}>Refresh suggestions</button>
+        <Link href="/automation">Automation rules</Link>
+      </div>}
       {source.error && <p role="alert" className="panel feedback">{source.error} <button className="secondary" onClick={source.reload}>Retry</button></p>}
       {!source.data && !source.error && <p role="status">Loading saved items…</p>}
       {search && source.data && <p className="search-count" role="status">{q || kind || category || tag || folder
         ? `${entries.length} ${entries.length === 1 ? "result" : "results"}`
         : "Recent items"}</p>}
-      {source.data && !entries.length && <p className="panel">{search && q ? "No results match your search. Try a different term or clear a filter." : q || kind || category || tag ? "No items match these filters." : folder ? "Add a saved item to this folder from its details." : "Capture a file, link, or note to start your library."}</p>}
+      {source.data && !entries.length && <p className="panel">{search && q ? "No results match your search. Try a different term or clear a filter." : q || kind || category || tag ? "No items match these filters." : review ? "No tag suggestions to review." : folder ? "Add a saved item to this folder from its details." : "Capture a file, link, or note to start your library."}</p>}
       <ul className="artifact-list" data-layout={search ? "results" : view}>
         {entries.map((item) => {
           const match = search ? excerpt(item, q) : null;

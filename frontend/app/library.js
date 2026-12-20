@@ -30,7 +30,7 @@ function OriginalLink({ path }) {
   return <a href={`/api${path}`} target="_blank" rel="noreferrer">Open original</a>;
 }
 
-function ItemMetadata({ item, suggestions, onSave, busy }) {
+function ItemMetadata({ item, suggestions, onSave, onDismissTag, busy, reviewTags }) {
   const fields = ["title", "description", "category"];
   const [edits, setEdits] = useState({});
   const draft = Object.fromEntries(fields.map((field) => [field, edits[field] ?? item[field] ?? ""]));
@@ -45,7 +45,7 @@ function ItemMetadata({ item, suggestions, onSave, busy }) {
   }
 
   return (
-    <details className="edit-details">
+    <details className="edit-details" open={reviewTags || undefined}>
       <summary>{hasSuggestions ? "Review OCR suggestions" : "Edit item details"}</summary>
       <form onSubmit={async (event) => {
         event.preventDefault();
@@ -63,6 +63,20 @@ function ItemMetadata({ item, suggestions, onSave, busy }) {
         <input id="screenshot-category" name="category" value={draft.category} onChange={change} maxLength={80} disabled={busy} />
         <label htmlFor="item-tags">Tags (comma-separated)</label>
         <input id="item-tags" name="tags" value={tags} onChange={change} disabled={busy} />
+        {item.tag_suggestions?.filter(({ tag }) => !splitTags(tags).some(
+          (value) => value.toLowerCase() === tag.toLowerCase(),
+        )).map(({ tag, excerpt }) => (
+          <div key={tag} className="book-match">
+            <strong>{tag}</strong>
+            <p className="result-excerpt">{excerpt}</p>
+            <button type="button" className="secondary" disabled={busy || splitTags(tags).length >= 50} onClick={() => {
+              setEdits((current) => ({ ...current, tags: [...splitTags(tags), tag].join(", ") }));
+            }}>Add suggested tag</button>
+            <button type="button" className="secondary" disabled={busy} onClick={() => onDismissTag(tag)}>
+              Dismiss suggestion
+            </button>
+          </div>
+        ))}
         <div className="actions">
           {hasSuggestions && (
             <button className="secondary" type="button" disabled={busy} onClick={() => setEdits((current) => ({
@@ -159,7 +173,7 @@ function ScreenshotPage({ image, path, mentions, book, isLinked, onAttach, onPro
   );
 }
 
-export default function Library({ initialItemId = "", returnHref = "/", booksOnly = false, matchedQuery = "", matchedRegion = "" }) {
+export default function Library({ initialItemId = "", returnHref = "/", booksOnly = false, matchedQuery = "", matchedRegion = "", reviewTags = false }) {
   const itemId = initialItemId;
   const [bookId, setBookId] = useState("");
   const [tab, setTab] = useState(matchedQuery || matchedRegion ? "Extracted text" : "Details");
@@ -268,6 +282,19 @@ export default function Library({ initialItemId = "", returnHref = "/", booksOnl
     }
   }
 
+  async function dismissTagSuggestion(tag) {
+    setMetadataBusy(true);
+    setMetadataStatus(null);
+    try {
+      await request(`${itemPath}/tag-suggestions?${new URLSearchParams({ tag })}`, { method: "DELETE" });
+      window.dispatchEvent(new Event("curio:saved-items-changed"));
+      setMetadataStatus({ itemId, message: "Tag suggestion dismissed." });
+    } catch (error) {
+      setMetadataStatus({ itemId, message: error.message, error: true });
+    } finally {
+      setMetadataBusy(false);
+    }
+  }
   async function editBook(event) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
@@ -384,7 +411,8 @@ export default function Library({ initialItemId = "", returnHref = "/", booksOnl
                 {["pending", "processing"].includes(enrichmentStatus) && <Feedback message="Preparing item details…" />}
                 {enrichmentStatus === "unavailable" && <Feedback message="No source text available for an automatic description." />}
                 {enrichmentStatus === "failed" && <Feedback message="Automatic description failed. You can add one in item details." />}
-                {data.metadata_editable && <ItemMetadata key={itemId} item={data} suggestions={suggestions.data} onSave={saveMetadata} busy={metadataBusy} />}
+                {data.metadata_editable && <ItemMetadata key={itemId} item={data} suggestions={suggestions.data}
+                  onSave={saveMetadata} onDismissTag={dismissTagSuggestion} busy={metadataBusy} reviewTags={reviewTags} />}
                 {data.metadata_editable && <ItemFolders itemId={itemId} />}
                 {suggestions.error && <Feedback message={suggestions.error} error />}
                 {metadataStatus?.itemId === itemId && <Feedback {...metadataStatus} />}

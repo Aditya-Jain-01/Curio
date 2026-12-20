@@ -445,6 +445,11 @@ mark { color: var(--evidence-ink, var(--accent-ink)); background: var(--evidence
   white-space: pre-wrap;
 }
 .item-assistant-form input { margin-bottom: .5rem; }
+.automation-screen { max-width: 44rem; }
+.automation-screen h1 { margin: .55rem 0 .75rem; }
+.automation-toggle { display: flex; align-items: center; gap: .5rem; margin-block: .8rem; }
+.automation-toggle input { width: auto; accent-color: var(--accent); }
+.automation-results { margin-top: 1rem; }
 .inspector-tabs { padding-bottom: .65rem; border-bottom: 1px solid var(--line); }
 .inspector-tabs button { font-size: .8rem; padding: .3rem .5rem; }
 .item-preview { display: block; overflow: auto; background: var(--surface); }

@@ -5,7 +5,7 @@ export default {
   // The first OCR request can download model files before processing starts.
   experimental: { proxyTimeout: 180_000 },
   async rewrites() {
-    return ["saved-items", "book-records", "capture-batches", "folders"].map((resource) => ({
+    return ["saved-items", "book-records", "capture-batches", "folders", "automation"].map((resource) => ({
       source: `/api/${resource}/:path*`,
       destination: `${apiOrigin}/${resource}/:path*`,
     }));

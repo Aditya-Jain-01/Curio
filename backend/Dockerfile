@@ -16,8 +16,7 @@ COPY pyproject.toml uv.lock README.md ./
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev --no-install-project
 
 COPY backend/ backend/
-COPY web/__init__.py web/
-COPY web/legacy/ web/legacy/
+COPY frontend/legacy/ frontend/legacy/
 COPY fixtures/books.json fixtures/books.json
 RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev \
     && useradd --create-home --uid 10001 curio \

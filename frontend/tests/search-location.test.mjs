@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { searchResultId, searchReturnHref } from "../web/next/app/search-location.mjs";
+import { searchResultId, searchReturnHref } from "../app/search-location.mjs";
 
 test("closing a matched region restores the originating result and filters", () => {
   const query = new URLSearchParams({

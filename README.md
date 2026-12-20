@@ -38,11 +38,12 @@ uv run --env-file .env fastapi dev
 With FastAPI running, install and start the Next.js library from a second terminal using Node.js 20.9 or newer.
 
 ```powershell
+Set-Location frontend
 npm ci
 npm run dev
 ```
 
-Open [the Next.js library](http://127.0.0.1:3000) to upload and process screenshots, review suggested titles and descriptions, assign categories, and organize book sources. Book records, screenshot metadata, and image processing require PostgreSQL. Apply the schema with the database command above to bring an existing database through migration 007. Set `CURIO_API_ORIGIN` before starting or building Next.js if FastAPI runs somewhere other than `http://127.0.0.1:8000`. Run `npm run build:web` for the production frontend build.
+Open [the Next.js library](http://127.0.0.1:3000) to upload and process screenshots, review suggested titles and descriptions, assign categories, and organize book sources. Book records, screenshot metadata, and image processing require PostgreSQL. Apply the schema with the database command above to bring an existing database through migration 007. Set `CURIO_API_ORIGIN` before starting or building Next.js if FastAPI runs somewhere other than `http://127.0.0.1:8000`. In `frontend/`, run `npm test` for the JavaScript tests and `npm run build` for the production frontend build. Run `uv build` from the repository root to package the Python backend.
 
 The [M1 library](http://127.0.0.1:8000/library/) remains available on FastAPI.
 
@@ -81,7 +82,7 @@ The script sends only its built-in fictional examples. Adding a Groq key does no
 ## Project layout
 
 - `backend/main.py` assembles the FastAPI app.
-- `web/next/` contains the Next.js library. `web/legacy/` contains the static M1 library that FastAPI serves at `/library/`.
+- `frontend/` contains the Next.js library, npm dependencies, and JavaScript tests. `frontend/legacy/` contains the static M1 library that FastAPI serves at `/library/`.
 - `backend/controllers/` contains HTTP routes and response schemas.
 - `backend/business_logic/` contains book lookup, saved-item workflows, OCR and author extraction.
 - `backend/data_access/` contains PostgreSQL, object storage, local file access and the SQL migrations.

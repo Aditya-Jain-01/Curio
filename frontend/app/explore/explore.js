@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { exploreCategories, graphConnections, matchingItems, relationBetween } from "./connections.mjs";
+import { exploreSourceHref } from "./location.mjs";
 import styles from "./explore.module.css";
 
 const graphLimit = 9;
@@ -128,7 +129,7 @@ function Graph({ items, connections, selectedItem, selectedEdge, onItem, onEdge,
   );
 }
 
-function SourceCard({ item, evidence, side }) {
+function SourceCard({ item, evidence, side, location }) {
   return (
     <div className={styles.source}>
       <span className={styles.nodeType}><Icon name={itemIcon(item)} size={15} />{itemType(item)}</span>
@@ -140,14 +141,14 @@ function SourceCard({ item, evidence, side }) {
           ))}
         </ul>
       )}
-      <Link className={styles.sourceLink} href={`/items/${encodeURIComponent(item.saved_item_id)}?from=explore`}>
+      <Link className={styles.sourceLink} href={exploreSourceHref(item.saved_item_id, location)}>
         View source <Icon name="arrow" size={15} />
       </Link>
     </div>
   );
 }
 
-function Inspector({ edge, item, related, onEdge }) {
+function Inspector({ edge, item, related, onEdge, location }) {
   const tagCount = edge?.evidence.filter(({ field }) => field === "Tag").length ?? 0;
   const category = edge?.evidence.find(({ field }) => field === "Category");
   const reasons = [
@@ -168,12 +169,12 @@ function Inspector({ edge, item, related, onEdge }) {
             <p>These sources {reasons.join(" and ")}.</p>
           </div>
           <h3 className={styles.evidenceHeading}>Matching evidence</h3>
-          <SourceCard item={edge.from} evidence={edge.evidence} side="from" />
-          <SourceCard item={edge.to} evidence={edge.evidence} side="to" />
+          <SourceCard item={edge.from} evidence={edge.evidence} side="from" location={location} />
+          <SourceCard item={edge.to} evidence={edge.evidence} side="to" location={location} />
         </>
       ) : item ? (
         <>
-          <SourceCard item={item} />
+          <SourceCard item={item} location={location} />
           <h3 className={styles.evidenceHeading}>Connections</h3>
           {related.length ? (
             <ul className={styles.related}>
@@ -194,14 +195,14 @@ function Inspector({ edge, item, related, onEdge }) {
   );
 }
 
-export default function Explore() {
+export default function Explore({ initial }) {
   const [resource, setResource] = useState({ items: null, error: "" });
   const [revision, setRevision] = useState(0);
-  const [category, setCategory] = useState("");
-  const [search, setSearch] = useState("");
-  const [view, setView] = useState("graph");
-  const [zoom, setZoom] = useState(100);
-  const [selection, setSelection] = useState(null);
+  const [category, setCategory] = useState(initial.category);
+  const [search, setSearch] = useState(initial.search);
+  const [view, setView] = useState(initial.view);
+  const [zoom, setZoom] = useState(initial.zoom);
+  const [selection, setSelection] = useState(initial.selection);
   const scroller = useRef(null);
 
   useEffect(() => {
@@ -348,7 +349,8 @@ export default function Explore() {
             </button>
           )}
         </section>
-        <Inspector edge={selectedEdge} item={selectedItem} related={related} onEdge={selectEdge} />
+        <Inspector edge={selectedEdge} item={selectedItem} related={related} onEdge={selectEdge}
+          location={{ category, search, view, zoom, selection }} />
       </div>
     </div>
   );

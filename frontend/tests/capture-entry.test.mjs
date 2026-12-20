@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import * as capture from "../web/next/app/capture-entry.mjs";
+import * as capture from "../app/capture-entry.mjs";
 
 test("retries a PNG with the same manifest and upload entry", async () => {
   const file = new File(["test"], "fixture.png", { type: "image/png" });

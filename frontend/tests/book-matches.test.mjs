@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { findBookMatches } from "../web/next/app/book-matches.mjs";
+import { findBookMatches } from "../app/book-matches.mjs";
 
 const original = { id: "1", title: "Pure Invention", author: "Matt Alt" };
 const anotherTitle = { id: "2", title: "Another title", author: "Matt Alt" };

@@ -39,7 +39,7 @@ services:
   frontend:
     build:
       context: .
-      dockerfile: web/next/Dockerfile
+      dockerfile: frontend/Dockerfile
       args:
         CURIO_API_ORIGIN: http://backend:8000
     environment:

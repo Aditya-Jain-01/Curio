@@ -57,12 +57,16 @@ jobs:
         with:
           node-version: "24"
           cache: npm
+          cache-dependency-path: frontend/package-lock.json
 
       - name: Install JavaScript dependencies
+        working-directory: frontend
         run: npm ci
 
       - name: Run JavaScript tests
-        run: node --test tests/book-matches.test.mjs tests/capture-entry.test.mjs tests/search-location.test.mjs tests/item-evidence.test.mjs
+        working-directory: frontend
+        run: npm test
 
       - name: Build Next.js
-        run: npm run build:web
+        working-directory: frontend
+        run: npm run build

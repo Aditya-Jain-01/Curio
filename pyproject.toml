@@ -24,8 +24,7 @@ build-backend = "uv_build"
 
 [tool.uv.build-backend]
 module-root = ""
-module-name = ["backend", "web"]
-source-exclude = ["/web/next"]
+module-name = ["backend", "frontend.legacy"]
 
 [tool.fastapi]
 entrypoint = "backend.main:app"
