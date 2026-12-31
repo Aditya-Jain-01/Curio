@@ -15,6 +15,7 @@ from backend.business_logic import enrichment
 from backend.config import LIBRARY_PATH
 from backend.controllers.automation import router as automation_router
 from backend.controllers.capture import router as capture_router
+from backend.controllers.chat import router as chat_router
 from backend.controllers.folders import router as folders_router
 from backend.controllers.saved_items import router as saved_items_router
 from backend.controllers.search import router as search_router
@@ -82,6 +83,7 @@ app.include_router(system_router)
 app.include_router(automation_router)
 app.include_router(uploads_router)
 app.include_router(search_router)
+app.include_router(chat_router)
 app.include_router(capture_router)
 app.include_router(folders_router)
 app.include_router(saved_items_router)

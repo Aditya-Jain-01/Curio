@@ -244,6 +244,7 @@ class ResolvedUploadAsset(BaseModel):
 
 
 class _SearchFilterFields(BaseModel):
+    category: Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)] = ""
     kinds: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]] = Field(
         default_factory=list, max_length=20
     )
@@ -297,6 +298,9 @@ class SearchChunk(BaseModel):
 class SearchHit(BaseModel):
     itemId: str
     kind: str
+    title: str | None = None
+    mediaType: str | None = None
+    category: str | None = None
     score: float
     matchReason: str
     thumbnails: dict[str, str]
@@ -319,3 +323,64 @@ class ResourceFilterResponse(BaseModel):
     items: list[SavedItemResponse]
     hasMore: bool
     nextCursor: str | None = None
+
+
+class ChatHistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: Annotated[str, StringConstraints(max_length=10_000)]
+
+
+class ChatbotRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    chatId: UUID | None = None
+    history: list[ChatHistoryMessage] = Field(default_factory=list)
+    scope: dict = Field(default_factory=lambda: {"type": "workspace"})
+    model: str | None = Field(default=None, max_length=120)
+    continue_: bool = Field(default=False, alias="continue")
+    readOnly: bool = False
+
+
+class ToolDescribeRequest(BaseModel):
+    callId: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    chatId: UUID | None = None
+
+
+class ToolDescribeResponse(BaseModel):
+    callId: str
+    chatId: str
+    name: str
+    status: str
+    description: str | None = None
+    preview: dict
+
+
+class ToolStatusResponse(BaseModel):
+    callId: str
+    chatId: str
+    name: str
+    status: str
+    description: str | None = None
+    result: dict | None = None
+
+
+class ToolCallRequest(BaseModel):
+    callId: Annotated[str, StringConstraints(min_length=1, max_length=128)]
+    decision: Literal["approve", "reject"]
+    chatId: UUID | None = None
+
+
+class ToolCallResponse(BaseModel):
+    callId: str
+    chatId: str
+    name: str
+    status: str
+    result: dict | None = None
+    reply: str | None = None
+    citations: list[dict] = Field(default_factory=list)
+    nextInterrupt: dict | None = None
+
+
+class NoteRevertResponse(BaseModel):
+    itemId: str
+    snapshotId: str | None = None
