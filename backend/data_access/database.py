@@ -296,7 +296,7 @@ def get_original_asset(item_id: UUID, position: int):
             FROM curio.saved_content AS item
             LEFT JOIN curio.media_asset AS asset ON asset.saved_content_id = item.id AND asset.position = %s
             LEFT JOIN curio.asset_access AS access ON access.id = asset.id
-            WHERE item.id = %s
+            WHERE item.id = %s AND item.trashed_at IS NULL
         """, (position, item_id)).fetchone()
 
 
@@ -366,7 +366,7 @@ def record_ocr_evidence(connection, asset_id: UUID, regions: list[tuple[str, tup
 
 def list_items(folder_id: UUID | None = None):
     with connect() as connection:
-        order = " ORDER BY item.created_at DESC, item.id"
+        order = " WHERE item.trashed_at IS NULL ORDER BY item.created_at DESC, item.id"
         if folder_id is None:
             return connection.execute(ITEM_QUERY + order).fetchall()
         return connection.execute(
@@ -378,9 +378,10 @@ def list_items(folder_id: UUID | None = None):
         ).fetchall()
 
 
-def get_item(item_id: UUID):
+def get_item(item_id: UUID, include_trashed: bool = False):
+    condition = " WHERE item.id = %s" if include_trashed else " WHERE item.id = %s AND item.trashed_at IS NULL"
     with connect() as connection:
-        return connection.execute(ITEM_QUERY + " WHERE item.id = %s", (item_id,)).fetchone()
+        return connection.execute(ITEM_QUERY + condition, (item_id,)).fetchone()
 
 
 def get_duplicate_asset(connection, image_hash: str):
@@ -428,7 +429,7 @@ def list_item_ocr_text(item_id: UUID) -> list[str]:
     return [row["raw_text"] for row in list_item_ocr_evidence(item_id)]
 
 
-def list_item_ocr_evidence(item_id: UUID) -> list[dict]:
+def list_item_ocr_evidence(item_id: UUID, region_id: UUID | None = None) -> list[dict]:
     with connect() as connection:
         rows = connection.execute(
             """
@@ -437,10 +438,11 @@ def list_item_ocr_evidence(item_id: UUID) -> list[dict]:
             JOIN curio.evidence_segment AS evidence ON evidence.media_asset_id = asset.id
             WHERE asset.saved_content_id = %s AND asset.ocr_processed_at IS NOT NULL
               AND evidence.source_kind = 'ocr' AND NOT asset.infected
+              AND (%s::uuid IS NULL OR evidence.id = %s::uuid)
             ORDER BY asset.position, evidence.bounding_box[2], evidence.bounding_box[1], evidence.id
             LIMIT 60
             """,
-            (item_id,),
+            (item_id, region_id, region_id),
         ).fetchall()
     return rows
 
@@ -453,8 +455,10 @@ def search_item_ocr_evidence(query: str) -> dict[str, dict]:
                    asset.saved_content_id, evidence.id, evidence.raw_text,
                    asset.position, evidence.bounding_box
             FROM curio.media_asset AS asset
+            JOIN curio.saved_content AS item ON item.id = asset.saved_content_id
             JOIN curio.evidence_segment AS evidence ON evidence.media_asset_id = asset.id
-            WHERE asset.ocr_processed_at IS NOT NULL
+            WHERE item.trashed_at IS NULL
+              AND asset.ocr_processed_at IS NOT NULL
               AND evidence.source_kind = 'ocr' AND NOT asset.infected
               AND strpos(lower(evidence.raw_text), lower(%s)) > 0
             ORDER BY asset.saved_content_id, asset.position,

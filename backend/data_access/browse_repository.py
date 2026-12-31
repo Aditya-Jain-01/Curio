@@ -54,7 +54,8 @@ def list_page(*, query, category, tag, media_type, folder_id, review_tags, sort,
                 LEFT JOIN curio.enrichment_job AS job ON job.saved_content_id = item.id
                 CROSS JOIN LATERAL (SELECT ({key}) COLLATE "C" AS key) AS sort_value
                 {_SEARCH_JOINS if not metadata_only else ""}
-                WHERE (%(category)s = '' OR (%(inbox)s AND item.category IS NULL)
+                WHERE item.trashed_at IS NULL
+                  AND (%(category)s = '' OR (%(inbox)s AND item.category IS NULL)
                     OR (NOT %(inbox)s AND lower(item.category) = lower(%(category)s)))
                   AND (%(tag)s = '' OR EXISTS (SELECT FROM unnest(item.tags) AS label WHERE
                         lower(trim(regexp_replace(label, '[[:space:]]+', ' ', 'g'))) = lower(%(tag)s)))
@@ -78,9 +79,9 @@ def list_page(*, query, category, tag, media_type, folder_id, review_tags, sort,
 def facets():
     with connect() as connection:
         return connection.execute("""
-            SELECT (SELECT count(*) FROM curio.saved_content WHERE category IS NULL) AS inbox_count,
-                   ARRAY(SELECT DISTINCT category FROM curio.saved_content WHERE category IS NOT NULL) AS categories,
-                   ARRAY(SELECT DISTINCT label FROM curio.saved_content CROSS JOIN LATERAL unnest(tags) AS label) AS tags
+            SELECT (SELECT count(*) FROM curio.saved_content WHERE trashed_at IS NULL AND category IS NULL) AS inbox_count,
+                   ARRAY(SELECT DISTINCT category FROM curio.saved_content WHERE trashed_at IS NULL AND category IS NOT NULL) AS categories,
+                   ARRAY(SELECT DISTINCT label FROM curio.saved_content CROSS JOIN LATERAL unnest(tags) AS label WHERE trashed_at IS NULL) AS tags
         """).fetchone()
 
 

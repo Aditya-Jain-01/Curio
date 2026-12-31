@@ -7,7 +7,7 @@ from urllib.request import Request, urlopen
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from backend.business_logic import ocr
+from backend.business_logic import folders, ocr
 from backend.media_types import detect_media_type
 from backend.business_logic.stages import embed, ocr_stage, safety_scan, tags_stage, thumbnail, vision_caption, visual_meta
 from backend.business_logic.tag_automation import rule_suggestion, suggest_tags
@@ -26,6 +26,7 @@ _STAGE_HANDLERS = {
 _RETRY_DELAYS = (15, 60, 300)
 _STAGE_LEASE_SECONDS = 600
 _ORPHAN_SWEEP_SECONDS = 60
+_TRASH_PURGE_SECONDS = 3600
 
 
 def _excerpt(text, limit):
@@ -154,13 +155,21 @@ def reconcile_expired_uploads():
 
 def run(stop):
     next_sweep = 0
+    next_trash_purge = 0
     while not stop.is_set():
-        if monotonic() >= next_sweep:
-            next_sweep = monotonic() + _ORPHAN_SWEEP_SECONDS
+        now = monotonic()
+        if now >= next_sweep:
+            next_sweep = now + _ORPHAN_SWEEP_SECONDS
             try:
                 reconcile_expired_uploads()
             except Exception as error:
                 logger.warning("Upload cleanup temporarily unavailable (%s)", type(error).__name__)
+        if now >= next_trash_purge:
+            next_trash_purge = now + _TRASH_PURGE_SECONDS
+            try:
+                folders.purge_expired_trash()
+            except Exception as error:
+                logger.warning("Trash purge temporarily unavailable (%s)", type(error).__name__)
         did_work = False
         for process in (process_next_stage, process_next):
             if stop.is_set():

@@ -146,7 +146,8 @@ def revert_snapshot(item_id, snapshot_id):
 
 
 _SCOPE = """
-    (%(items)s::uuid[] IS NULL OR item.id = ANY(%(items)s::uuid[]))
+    item.trashed_at IS NULL
+    AND (%(items)s::uuid[] IS NULL OR item.id = ANY(%(items)s::uuid[]))
     AND (%(scope_folder)s::uuid IS NULL OR EXISTS (
         SELECT 1 FROM curio.folder_item AS member
         WHERE member.saved_item_id = item.id AND member.folder_id = %(scope_folder)s::uuid
@@ -163,8 +164,10 @@ def validate_scope(scope):
         if scope.get("folderId") and not conn.execute("SELECT 1 FROM curio.folder WHERE id = %s", (scope["folderId"],)).fetchone():
             raise ValueError("Scope folder not found")
         if scope.get("itemIds"):
-            row = conn.execute("SELECT count(*) AS total FROM curio.saved_content WHERE id = ANY(%s::uuid[])",
-                               (scope["itemIds"],)).fetchone()
+            row = conn.execute(
+                "SELECT count(*) AS total FROM curio.saved_content WHERE id = ANY(%s::uuid[]) AND trashed_at IS NULL",
+                (scope["itemIds"],),
+            ).fetchone()
             if row["total"] != len(scope["itemIds"]):
                 raise ValueError("A scoped item was not found")
 

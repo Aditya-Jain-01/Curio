@@ -15,6 +15,8 @@ class SearchFilters:
     color: tuple[int, int, int] | None = None
     color_distance: float = 60.0
     quoted_phrases: tuple[str, ...] = ()
+    category: str = ""
+    item_ids: tuple[UUID, ...] = ()
 
 
 class SearchQueryBuilder:
@@ -24,13 +26,23 @@ class SearchQueryBuilder:
         self.filters = filters
 
     def build_item_where(self) -> tuple[str, dict]:
-        clauses = ["true"]
+        clauses = ["item.trashed_at IS NULL"]
         params: dict = {}
         f = self.filters
 
+        if f.item_ids:
+            clauses.append("item.id = ANY(%(item_ids)s::uuid[])")
+            params["item_ids"] = list(f.item_ids)
+
+        if f.category.casefold() == "inbox":
+            clauses.append("item.category IS NULL")
+        elif f.category:
+            clauses.append("lower(item.category) = lower(%(category)s)")
+            params["category"] = f.category
+
         if f.kinds:
             clauses.append(
-                "(item.kind = ANY(%(kinds)s) OR coalesce(item.link_media_type, item.kind) = ANY(%(kinds)s))"
+                "coalesce(item.link_media_type, item.kind) = ANY(%(kinds)s)"
             )
             params["kinds"] = list(f.kinds)
 
@@ -102,7 +114,8 @@ class SearchQueryBuilder:
 
 _SEGMENT_SELECT = """
     SELECT replace(item.id::text, '-', '') AS item_id,
-           item.kind,
+           item.kind, item.category, coalesce(item.link_media_type, item.kind) AS media_type,
+           coalesce(item.title, asset.original_filename, item.url) AS title,
            item.created_at,
            coalesce(asset.position, 0) AS asset_position,
            asset.thumbnails,
