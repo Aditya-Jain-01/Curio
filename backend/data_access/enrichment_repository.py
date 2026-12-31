@@ -55,7 +55,7 @@ def claim_next_stage(lease_seconds, max_attempts=4):
                 lease_until = clock_timestamp() + %s * interval '1 second'
             FROM candidate
             WHERE job.saved_content_id = candidate.saved_content_id AND job.stage = candidate.stage
-            RETURNING job.saved_content_id, job.stage, job.attempts
+            RETURNING job.saved_content_id, job.stage, job.attempts, job.lease_until
         """, (max_attempts, lease_seconds)).fetchone()
 
 
@@ -87,9 +87,10 @@ def _finish_stage(job, status, error_code, delay, provenance, persist):
                 available_at = clock_timestamp() + %s * interval '1 second'
             WHERE saved_content_id = %s AND stage = %s AND attempts = %s
               AND status = 'processing' AND lease_until > clock_timestamp()
+              AND lease_until = %s
         """, (
             status, error_code, Jsonb(provenance) if provenance is not None else None, delay or 0,
-            job["saved_content_id"], job["stage"], job["attempts"],
+            job["saved_content_id"], job["stage"], job["attempts"], job["lease_until"],
         ))
         if result.rowcount != 1:
             return False
@@ -147,6 +148,9 @@ def sync_note_evidence(item_id, note_text):
     if not (note_text or "").strip():
         return
     with database.connect() as connection:
+        item = connection.execute("SELECT note FROM curio.saved_content WHERE id = %s FOR SHARE", (item_id,)).fetchone()
+        if item is None or item["note"] != note_text:
+            return
         connection.execute("""
             INSERT INTO curio.evidence_segment (id, media_asset_id, saved_content_id, source_kind, raw_text)
             VALUES (%s, NULL, %s, 'note', %s)
