@@ -22,11 +22,26 @@ CURIO’s frontend uses Next.js with React and JavaScript, semantic HTML in JSX,
 
 Planned capabilities include pgvector, LlamaIndex, OCR, optional visual understanding, and video frame sampling. Structured lookup handles exact filters, while semantic retrieval handles fuzzy recollection. Audio transcription is outside the current scope.
 
+## Configure an AI provider
+
+Curio’s provider layer accepts any endpoint that implements OpenAI Chat Completions. Install it with `uv sync --extra ai-compatible`, then add these settings to your local `.env`.
+
+```dotenv
+CURIO_CHAT_PROVIDER=openai-compatible
+CURIO_LLM_BASE_URL=https://your-provider.example/v1
+CURIO_LLM_API_KEY=your-provider-key
+CURIO_LLM_MODEL=your-provider-model-id
+```
+
+For a native provider such as Anthropic, install `uv sync --extra ai-native` and use `CURIO_CHAT_PROVIDER=langchain`, `CURIO_CHAT_MODEL_PROVIDER=anthropic`, `CURIO_CHAT_MODEL`, and `ANTHROPIC_API_KEY`. Other native providers require the corresponding LangChain integration and its own credential settings.
+
+When running a command that uses an adapter, pass its extra and load your local settings with `uv run --extra ai-compatible --env-file .env` or `uv run --extra ai-native --env-file .env`. The current item reader’s Ask feature still uses local keyword matching. The provider settings are for the upcoming agent workflow.
+
 ## Project status
 
 The FastAPI prototype accepts PNG uploads, lists saved items, and retrieves their metadata and original images. With Neon configured, it stores metadata in PostgreSQL and images in Object Storage. New database-backed uploads use SHA-256 to detect exact duplicates.
 
-Run `uv run fastapi dev` from the project root for local storage. FastAPI reads the app entry point from `pyproject.toml`.
+For the Next.js library and its capture dialog, start with the PostgreSQL-backed [Docker Compose setup](#run-locally-with-docker-compose). For separate local services, PostgreSQL is required for capture batches, including notes and links. The local filesystem can still hold originals.
 
 For Neon, configure `DATABASE_URL`, the bucket credentials, and `CURIO_STORAGE_BUCKET` in `.env`. Apply the schema before starting the server on a new database.
 
@@ -45,7 +60,7 @@ npm run dev
 
 Open [the Next.js library](http://127.0.0.1:3000) to upload and process screenshots, review suggested titles and descriptions, and assign categories. Search accepts words or phrases across saved items, including OCR text. Apply the schema with the database command above before using PostgreSQL-backed features. Set `CURIO_API_ORIGIN` before starting or building Next.js if FastAPI runs somewhere other than `http://127.0.0.1:8000`. In `frontend/`, run `npm test` for the JavaScript tests and `npm run build` for the production frontend build. Run `uv build` from the repository root to package the Python backend.
 
-The [M1 library](http://127.0.0.1:8000/library/) remains available on FastAPI.
+For standalone PNG storage, run `uv run fastapi dev` from the project root without database or bucket settings and open the [legacy FastAPI library](http://127.0.0.1:8000/library/). This workflow saves and reopens local PNGs. OCR and the Next.js capture dialog require PostgreSQL.
 
 ## Run locally with Docker Compose
 
@@ -58,6 +73,8 @@ docker compose up --build
 Open [the Compose library](http://127.0.0.1:3000). Compose starts its own PostgreSQL database, applies the migrations on FastAPI startup, and publishes only the frontend on localhost. Named volumes keep the database, uploaded originals, and PaddleOCR model cache across restarts. The first build and the first OCR run download dependencies and models. This local stack uses its own storage and database credentials.
 
 If port 3000 is in use, set `$env:CURIO_WEB_PORT = '3107'` before starting and open port 3107 instead. Stop the stack with `docker compose stop` to keep its data.
+
+For a deployment behind HTTPS, set `CURIO_PUBLIC_MODE=1` and a strong `CURIO_ACCESS_PASSWORD` in the backend environment. Public mode requires the password at startup. API requests use HTTP Basic authentication with username `curio`. Configure the HTTPS gateway to protect the frontend and forward the `Authorization` header on `/api` requests. Keep PostgreSQL and the backend's plain HTTP port private. The health and readiness probes are exempt from authentication.
 
 For a smoke test, upload a PNG with a visible byline, click **Process image**, and open the original. Run `docker compose restart` and open it again. On a Linux Docker engine using cgroup v2, `docker compose exec -T backend cat /sys/fs/cgroup/memory.peak` reports the backend container’s peak memory in bytes since it started.
 

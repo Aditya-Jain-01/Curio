@@ -28,7 +28,7 @@ media/
 *.sqlite
 *.sqlite3
 /ui-ux
-
+/.agents
 # Local OCR / model caches
 .paddleocr/
 .paddlex/
