@@ -345,20 +345,21 @@ def record_ocr_evidence(connection, asset_id: UUID, regions: list[tuple[str, tup
         """
         UPDATE curio.media_asset SET ocr_processed_at = now()
         WHERE id = %s AND ocr_processed_at IS NULL AND NOT infected
-        RETURNING id
+        RETURNING id, saved_content_id
         """,
         (asset_id,),
     ).fetchone()
     if pending_asset is None:
         return False
 
+    saved_content_id = pending_asset["saved_content_id"]
     with connection.cursor() as cursor:
         cursor.executemany(
             """
-            INSERT INTO curio.evidence_segment (id, media_asset_id, raw_text, bounding_box, source_kind)
-            VALUES (%s, %s, %s, %s, 'ocr')
+            INSERT INTO curio.evidence_segment (id, media_asset_id, saved_content_id, raw_text, bounding_box, source_kind)
+            VALUES (%s, %s, %s, %s, %s, 'ocr')
             """,
-            [(uuid4(), asset_id, text, list(box)) for text, box in regions],
+            [(uuid4(), asset_id, saved_content_id, text, list(box)) for text, box in regions],
         )
     return True
 

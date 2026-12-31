@@ -165,7 +165,7 @@ class UploadRoutesTest(TestCase):
         open_object.assert_called_once_with("test-originals", self.key, etag='"stored-etag"')
         insert.assert_called_once_with(self.connection, self.reservation, self.digest, 32, 20)
         enqueue.assert_called_once_with(
-            self.connection, self.item_id, ("safety_scan", "thumbnail", "visual_meta", "ocr", "vision_caption", "tags"),
+            self.connection, self.item_id, ("safety_scan", "thumbnail", "visual_meta", "ocr", "vision_caption", "tags", "embed"),
         )
         mark.assert_called_once_with(self.connection, self.reservation_id, self.asset_id)
         self.reservation["committed_asset_id"] = self.asset_id

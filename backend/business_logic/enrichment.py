@@ -9,7 +9,7 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from backend.business_logic import ocr
 from backend.media_types import detect_media_type
-from backend.business_logic.stages import ocr_stage, safety_scan, tags_stage, thumbnail, vision_caption, visual_meta
+from backend.business_logic.stages import embed, ocr_stage, safety_scan, tags_stage, thumbnail, vision_caption, visual_meta
 from backend.business_logic.tag_automation import rule_suggestion, suggest_tags
 from backend.data_access import automation_repository, database, enrichment_repository, media_storage, upload_repository
 
@@ -21,7 +21,7 @@ LINK_CATEGORIES = {
 }
 _STAGE_HANDLERS = {
     "safety_scan": safety_scan, "thumbnail": thumbnail, "visual_meta": visual_meta,
-    "ocr": ocr_stage, "vision_caption": vision_caption, "tags": tags_stage,
+    "ocr": ocr_stage, "vision_caption": vision_caption, "tags": tags_stage, "embed": embed,
 }
 _RETRY_DELAYS = (15, 60, 300)
 _STAGE_LEASE_SECONDS = 600
@@ -102,11 +102,14 @@ def process_next(provider=propose):
         tag_suggestions = ([automatic] if automatic else []) + suggest_tags(
             excerpt, enrichment_repository.tag_vocabulary(), item["tags"] + rule_tags,
         )
-        enrichment_repository.finish(
+        finished = enrichment_repository.finish(
             job, "complete" if title or description else "unavailable",
             title=title, description=description, provenance={"method": method, "sources": refs},
             tag_suggestions=tag_suggestions[:3],
         )
+        if finished and database.is_configured():
+            with database.connect() as connection:
+                enrichment_repository.enqueue_embed_stage(connection, item_id)
     except Exception as error:
         logger.warning("Enrichment job failed (%s)", type(error).__name__)
         enrichment_repository.finish(job, "failed")

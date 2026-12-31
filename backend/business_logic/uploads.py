@@ -26,7 +26,7 @@ _IMAGE_FORMATS = {
     "image/webp": ("webp", "WEBP"),
     "image/gif": ("gif", "GIF"),
 }
-_INITIAL_STAGES = ("safety_scan", "thumbnail", "visual_meta", "ocr", "vision_caption", "tags")
+_INITIAL_STAGES = ("safety_scan", "thumbnail", "visual_meta", "ocr", "vision_caption", "tags", "embed")
 
 
 class UploadNotFound(Exception):

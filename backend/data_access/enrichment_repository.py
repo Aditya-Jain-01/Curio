@@ -26,17 +26,22 @@ def claim_next_stage(lease_seconds, max_attempts=4):
                 WHERE ((job.status = 'pending' AND job.available_at <= clock_timestamp()) OR
                        (job.status = 'processing' AND job.lease_until <= clock_timestamp()))
                   AND job.attempts < %s
-                  AND (job.stage = 'safety_scan' OR EXISTS (
+                  AND (job.stage IN ('safety_scan', 'embed') OR EXISTS (
                       SELECT 1 FROM curio.processing_stage AS scan
                       WHERE scan.saved_content_id = job.saved_content_id
                         AND scan.stage = 'safety_scan' AND scan.status = 'completed'
+                  ))
+                  AND (job.stage <> 'embed' OR NOT EXISTS (
+                      SELECT 1 FROM curio.processing_stage AS scan
+                      WHERE scan.saved_content_id = job.saved_content_id
+                        AND scan.stage = 'safety_scan' AND scan.status <> 'completed'
                   ))
                   AND (job.stage <> 'vision_caption' OR NOT EXISTS (
                       SELECT 1 FROM curio.processing_stage AS thumbnail
                       WHERE thumbnail.saved_content_id = job.saved_content_id
                         AND thumbnail.stage = 'thumbnail' AND thumbnail.status IN ('pending', 'processing')
                   ))
-                  AND (job.stage <> 'tags' OR NOT EXISTS (
+                  AND (job.stage NOT IN ('tags', 'embed') OR NOT EXISTS (
                       SELECT 1 FROM curio.processing_stage AS evidence
                       WHERE evidence.saved_content_id = job.saved_content_id
                         AND evidence.stage IN ('ocr', 'vision_caption')
@@ -121,11 +126,76 @@ def store_visual_metadata(connection, asset_id, colors, phash):
 
 def store_vision_caption(connection, asset_id, caption, keywords):
     connection.execute("""
-        INSERT INTO curio.evidence_segment (id, media_asset_id, source_kind, raw_text, keywords)
-        VALUES (%s, %s, 'vision_caption', %s, %s)
+        INSERT INTO curio.evidence_segment (id, media_asset_id, saved_content_id, source_kind, raw_text, keywords)
+        SELECT %s, id, saved_content_id, 'vision_caption', %s, %s
+        FROM curio.media_asset WHERE id = %s
         ON CONFLICT (media_asset_id) WHERE source_kind = 'vision_caption'
-        DO UPDATE SET raw_text = excluded.raw_text, keywords = excluded.keywords
-    """, (uuid4(), asset_id, caption, keywords))
+        DO UPDATE SET
+            raw_text = excluded.raw_text,
+            keywords = excluded.keywords,
+            saved_content_id = excluded.saved_content_id,
+            embedding = CASE
+                WHEN curio.evidence_segment.raw_text IS DISTINCT FROM excluded.raw_text
+                  OR curio.evidence_segment.keywords IS DISTINCT FROM excluded.keywords
+                THEN NULL
+                ELSE curio.evidence_segment.embedding
+            END
+    """, (uuid4(), caption, keywords, asset_id))
+
+
+def sync_note_evidence(item_id, note_text):
+    if not (note_text or "").strip():
+        return
+    with database.connect() as connection:
+        connection.execute("""
+            INSERT INTO curio.evidence_segment (id, media_asset_id, saved_content_id, source_kind, raw_text)
+            VALUES (%s, NULL, %s, 'note', %s)
+            ON CONFLICT (saved_content_id) WHERE source_kind = 'note'
+            DO UPDATE SET
+                raw_text = excluded.raw_text,
+                embedding = CASE
+                    WHEN curio.evidence_segment.raw_text IS DISTINCT FROM excluded.raw_text
+                    THEN NULL
+                    ELSE curio.evidence_segment.embedding
+                END
+        """, (uuid4(), item_id, note_text))
+
+
+def list_unembedded_evidence(item_id):
+    with database.connect() as connection:
+        return connection.execute("""
+            SELECT evidence.id, evidence.source_kind, evidence.raw_text, evidence.keywords
+            FROM curio.evidence_segment AS evidence
+            LEFT JOIN curio.media_asset AS asset ON asset.id = evidence.media_asset_id
+            WHERE (evidence.saved_content_id = %s OR asset.saved_content_id = %s)
+              AND (asset.id IS NULL OR NOT asset.infected)
+              AND evidence.source_kind IN ('ocr', 'note', 'vision_caption')
+              AND evidence.embedding IS NULL
+              AND btrim(evidence.raw_text) <> ''
+            ORDER BY coalesce(asset.position, -1), evidence.source_kind, evidence.id
+        """, (item_id, item_id)).fetchall()
+
+
+def store_segment_embeddings(connection, updates):
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            "UPDATE curio.evidence_segment SET embedding = %s::vector WHERE id = %s",
+            updates,
+        )
+
+
+def enqueue_embed_stage(connection, item_id):
+    connection.execute("""
+        INSERT INTO curio.processing_stage (saved_content_id, stage, status)
+        VALUES (%s, 'embed', 'pending')
+        ON CONFLICT (saved_content_id, stage)
+        DO UPDATE SET
+            status = 'pending',
+            attempts = 0,
+            available_at = clock_timestamp(),
+            lease_until = NULL,
+            last_error_code = NULL
+    """, (item_id,))
 
 
 def list_stage_evidence(item_id):
