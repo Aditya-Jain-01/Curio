@@ -2,8 +2,9 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { exploreCategories, graphConnections, matchingItems, relationBetween } from "./connections.mjs";
+import { graphConnections, relationBetween } from "./connections.mjs";
 import { exploreSourceHref } from "./location.mjs";
+import { useResource } from "../resources";
 import styles from "./explore.module.css";
 
 const graphLimit = 9;
@@ -196,50 +197,41 @@ function Inspector({ edge, item, related, onEdge, location }) {
 }
 
 export default function Explore({ initial }) {
-  const [resource, setResource] = useState({ items: null, error: "" });
-  const [revision, setRevision] = useState(0);
   const [category, setCategory] = useState(initial.category);
   const [search, setSearch] = useState(initial.search);
+  const [query, setQuery] = useState(initial.search);
+  const [after, setAfter] = useState(initial.after || "");
   const [view, setView] = useState(initial.view);
   const [zoom, setZoom] = useState(initial.zoom);
   const [selection, setSelection] = useState(initial.selection);
   const scroller = useRef(null);
 
   useEffect(() => {
-    function refresh() { setRevision((value) => value + 1); }
-    window.addEventListener("curio:saved-items-changed", refresh);
-    return () => window.removeEventListener("curio:saved-items-changed", refresh);
-  }, []);
+    const timer = setTimeout(() => setQuery(search), 250);
+    return () => clearTimeout(timer);
+  }, [search]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    async function loadItems() {
-      try {
-        const response = await fetch("/api/saved-items", { cache: "no-store", signal: controller.signal });
-        if (!response.ok) throw new Error("Unable to load sources.");
-        const items = await response.json();
-        if (!Array.isArray(items)) throw new Error("Unable to load sources.");
-        if (!controller.signal.aborted) setResource({ items, error: "" });
-      } catch {
-        if (!controller.signal.aborted) setResource({ items: null, error: "Unable to load sources." });
-      }
-    }
-    loadItems();
-    return () => controller.abort();
-  }, [revision]);
-
-  const categories = useMemo(() => exploreCategories(resource.items ?? []), [resource.items]);
-  const filtered = useMemo(() => matchingItems(resource.items ?? [], search, category), [resource.items, search, category]);
-  const graphItems = useMemo(() => filtered.slice(0, graphLimit), [filtered]);
+  const params = new URLSearchParams({ category, q: query, metadata_only: "true", limit: view === "graph" ? graphLimit : 20 });
+  if (after && view === "list") params.set("after", after);
+  const resource = useResource(`/saved-items/page?${params}`);
+  const facets = useResource("/saved-items/facets");
+  const categories = facets.data?.categories ?? [];
+  const filtered = useMemo(() => resource.data?.items ?? [], [resource.data]);
+  const graphItems = view === "graph" ? filtered : [];
   const connections = useMemo(() => graphConnections(graphItems), [graphItems]);
-  const visible = view === "graph" ? graphItems : filtered;
-  const selectedItem = visible.find((item) => item.saved_item_id === selection?.item);
+  const visible = filtered;
+  const selectedIds = selection?.edge?.split(":", 2) ?? [selection?.item];
+  const [firstId, secondId] = selectedIds;
+  const firstVisible = visible.find((item) => item.saved_item_id === firstId);
+  const secondVisible = visible.find((item) => item.saved_item_id === secondId);
+  const first = useResource(firstId && !firstVisible ? `/saved-items/${encodeURIComponent(firstId)}` : null);
+  const second = useResource(secondId && !secondVisible ? `/saved-items/${encodeURIComponent(secondId)}` : null);
+  const selectedItem = selection?.item ? firstVisible ?? first.data : null;
   const graphEdge = connections.find((edge) => edgeId(edge) === selection?.edge);
-  const listEdge = view === "list" && selection?.edge
-    ? selection.edge.split(":").map((id) => visible.find((item) => item.saved_item_id === id))
-    : [];
+  const left = firstVisible ?? first.data;
+  const right = secondVisible ?? second.data;
   const selectedEdge = selection
-    ? graphEdge ?? (listEdge.every(Boolean) && listEdge.length === 2 ? relationBetween(...listEdge) : null)
+    ? graphEdge ?? (selection.edge && left && right ? relationBetween(left, right) : null)
     : connections[0];
   const related = !selectedItem
     ? []
@@ -250,6 +242,7 @@ export default function Explore({ initial }) {
   function changeScope(setValue, value) {
     setValue(value);
     setSelection(null);
+    setAfter("");
   }
 
   function selectItem(item) {
@@ -271,9 +264,9 @@ export default function Explore({ initial }) {
       <div className={styles.toolbar} aria-label="Explore controls">
         <label className={styles.scope}>
           <span>Scope</span>
-          <select value={category} onChange={(event) => changeScope(setCategory, event.target.value)}>
+          <select value={category.toLowerCase()} onChange={(event) => changeScope(setCategory, event.target.value)}>
             <option value="">All sources</option>
-            {categories.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            {categories.map((label) => <option key={label} value={label.toLowerCase()}>{label}</option>)}
           </select>
         </label>
         <label className={styles.search}>
@@ -308,17 +301,14 @@ export default function Explore({ initial }) {
           {resource.error ? (
             <div className={styles.empty}>
               <p role="alert">{resource.error}</p>
-              <button className={styles.retry} onClick={() => {
-                setResource({ items: null, error: "" });
-                setRevision((value) => value + 1);
-              }}>Try again</button>
+              <button className={styles.retry} onClick={resource.reload}>Try again</button>
             </div>
-          ) : !resource.items ? (
+          ) : !resource.data ? (
             <p className={styles.empty} role="status">Loading sources…</p>
           ) : !filtered.length ? (
             <div className={styles.empty}>
               <Icon name="graph" size={30} />
-              {resource.items.length ? (
+              {category || search ? (
                 <><p>No sources match your filters.</p><button className={styles.retry} onClick={() => {
                   changeScope(setCategory, "");
                   changeScope(setSearch, "");
@@ -343,14 +333,23 @@ export default function Explore({ initial }) {
               ))}
             </ul>
           )}
-          {view === "graph" && filtered.length > graphItems.length && (
+          {view === "graph" && resource.data?.next_cursor && (
             <button className={styles.graphLimit} onClick={() => changeScope(setView, "list")}>
-              Showing {graphItems.length} of {filtered.length} sources · View all
+              Showing {graphItems.length} sources · View list
             </button>
+          )}
+          {view === "list" && (after || resource.data?.next_cursor) && (
+            <nav aria-label="Source pages">
+              {after && <button type="button" onClick={() => changeScope(setAfter, "")}>First page</button>}
+              {resource.data?.next_cursor && <button type="button" onClick={() => {
+                setSelection(null);
+                setAfter(resource.data.next_cursor);
+              }}>Next page</button>}
+            </nav>
           )}
         </section>
         <Inspector edge={selectedEdge} item={selectedItem} related={related} onEdge={selectEdge}
-          location={{ category, search, view, zoom, selection }} />
+          location={{ category, search, view, zoom, selection, after }} />
       </div>
     </div>
   );

@@ -17,7 +17,7 @@ test("graph edges explain shared tags and categories without connecting unrelate
 });
 
 test("source links preserve selection and the current Explorer view", () => {
-  const state = { category: "Field Notes", search: "north & south", view: "list", zoom: 115, selection: { edge: "a:b" } };
+  const state = { category: "Field Notes", search: "north & south", view: "list", zoom: 115, selection: { edge: "a:b" }, after: "cursor-two" };
   const url = new URL(exploreSourceHref("a", state), "http://localhost");
   assert.equal(url.pathname, "/items/a");
   assert.equal(url.searchParams.get("from"), "explore");
