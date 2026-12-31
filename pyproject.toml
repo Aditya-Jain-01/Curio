@@ -15,6 +15,28 @@ dependencies = [
     "psycopg[binary]>=3.3.10",
 ]
 
+[project.optional-dependencies]
+ai = [
+    "fastembed>=0.7,<1",
+    "langchain-core>=1.4,<2",
+    "langchain-google-genai>=4.5,<5",
+    "langchain-groq>=1,<2",
+    "langchain-ollama>=1.2,<2",
+]
+ai-compatible = ["langchain-openai>=1,<2"]
+ai-native = [
+    "langchain>=1,<2",
+    "langchain-anthropic>=1,<2",
+]
+langgraph = [
+    "langgraph>=1,<2",
+    "langgraph-checkpoint-postgres>=3,<4",
+]
+langfuse = [
+    "langchain-core>=1.4,<2",
+    "langfuse>=5.4,<6",
+]
+
 [project.scripts]
 curio = "backend:main"
 
