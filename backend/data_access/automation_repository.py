@@ -40,6 +40,7 @@ def sources_for_preview():
                 FROM curio.media_asset AS asset
                 JOIN curio.evidence_segment AS evidence ON evidence.media_asset_id = asset.id
                 WHERE asset.saved_content_id = item.id AND asset.ocr_processed_at IS NOT NULL
+                  AND evidence.source_kind = 'ocr' AND NOT asset.infected
             ) AS ocr ON item.kind = 'image'
             WHERE item.kind IN ('image', 'note')
             ORDER BY item.created_at DESC, item.id

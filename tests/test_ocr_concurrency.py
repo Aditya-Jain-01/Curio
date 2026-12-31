@@ -9,10 +9,18 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from backend.business_logic import ocr
+from backend.business_logic import image_safety, ocr
 
 
 class OCRConcurrencyTest(TestCase):
+    def test_ocr_rejects_oversized_image_before_pixel_decode(self):
+        png = io.BytesIO()
+        Image.new("RGB", (4, 4)).save(png, "PNG")
+        with patch.object(image_safety, "MAX_IMAGE_PIXELS", 8), patch("cv2.imdecode") as decode:
+            with self.assertRaisesRegex(ocr.InvalidImageError, "pixel limit"):
+                ocr.recognize(png.getvalue())
+        decode.assert_not_called()
+
     def test_parallel_calls_reuse_one_reader_without_overlapping_predictions(self):
         ocr._get_reader.cache_clear()
         self.addCleanup(ocr._get_reader.cache_clear)

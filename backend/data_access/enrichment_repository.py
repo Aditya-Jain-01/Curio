@@ -1,6 +1,157 @@
+from uuid import uuid4
+
 from psycopg.types.json import Jsonb
 
 from backend.data_access import database
+
+
+def claim_next_stage(lease_seconds, max_attempts=4):
+    with database.connect() as connection:
+        connection.execute("""
+            WITH expired AS (
+                SELECT saved_content_id, stage FROM curio.processing_stage
+                WHERE status = 'processing' AND lease_until <= clock_timestamp() AND attempts >= %s
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE curio.processing_stage AS job
+            SET status = 'failed', lease_until = NULL, last_error_code = 'lease_expired'
+            FROM expired
+            WHERE job.saved_content_id = expired.saved_content_id AND job.stage = expired.stage
+        """, (max_attempts,))
+        _clean_failed_safety_dependents(connection)
+        return connection.execute("""
+            WITH candidate AS (
+                SELECT job.saved_content_id, job.stage
+                FROM curio.processing_stage AS job
+                WHERE ((job.status = 'pending' AND job.available_at <= clock_timestamp()) OR
+                       (job.status = 'processing' AND job.lease_until <= clock_timestamp()))
+                  AND job.attempts < %s
+                  AND (job.stage = 'safety_scan' OR EXISTS (
+                      SELECT 1 FROM curio.processing_stage AS scan
+                      WHERE scan.saved_content_id = job.saved_content_id
+                        AND scan.stage = 'safety_scan' AND scan.status = 'completed'
+                  ))
+                  AND (job.stage <> 'vision_caption' OR NOT EXISTS (
+                      SELECT 1 FROM curio.processing_stage AS thumbnail
+                      WHERE thumbnail.saved_content_id = job.saved_content_id
+                        AND thumbnail.stage = 'thumbnail' AND thumbnail.status IN ('pending', 'processing')
+                  ))
+                  AND (job.stage <> 'tags' OR NOT EXISTS (
+                      SELECT 1 FROM curio.processing_stage AS evidence
+                      WHERE evidence.saved_content_id = job.saved_content_id
+                        AND evidence.stage IN ('ocr', 'vision_caption')
+                        AND evidence.status IN ('pending', 'processing')
+                  ))
+                ORDER BY job.available_at, job.saved_content_id, job.stage
+                LIMIT 1 FOR UPDATE OF job SKIP LOCKED
+            )
+            UPDATE curio.processing_stage AS job
+            SET status = 'processing', attempts = attempts + 1,
+                lease_until = clock_timestamp() + %s * interval '1 second'
+            FROM candidate
+            WHERE job.saved_content_id = candidate.saved_content_id AND job.stage = candidate.stage
+            RETURNING job.saved_content_id, job.stage, job.attempts
+        """, (max_attempts, lease_seconds)).fetchone()
+
+
+def _clean_failed_safety_dependents(connection, item_id=None):
+    connection.execute("""
+        UPDATE curio.processing_stage AS job
+        SET status = 'cleaned', lease_until = NULL, last_error_code = 'safety_scan_failed'
+        FROM curio.processing_stage AS safety
+        WHERE safety.saved_content_id = job.saved_content_id AND safety.stage = 'safety_scan'
+          AND safety.status = 'failed' AND job.stage <> safety.stage AND job.status = 'pending'
+          AND (%s::uuid IS NULL OR job.saved_content_id = %s)
+    """, (item_id, item_id))
+
+
+def mark_stage_completed(job, provenance, persist=None):
+    return _finish_stage(job, "completed", None, None, provenance, persist)
+
+
+def mark_stage_failed(job, error_code, backoff_seconds=None, *, provenance=None, persist=None):
+    status = "failed" if backoff_seconds is None else "pending"
+    return _finish_stage(job, status, error_code, backoff_seconds, provenance, persist)
+
+
+def _finish_stage(job, status, error_code, delay, provenance, persist):
+    with database.connect() as connection:
+        result = connection.execute("""
+            UPDATE curio.processing_stage
+            SET status = %s, last_error_code = %s, lease_until = NULL, provenance = %s,
+                available_at = clock_timestamp() + %s * interval '1 second'
+            WHERE saved_content_id = %s AND stage = %s AND attempts = %s
+              AND status = 'processing' AND lease_until > clock_timestamp()
+        """, (
+            status, error_code, Jsonb(provenance) if provenance is not None else None, delay or 0,
+            job["saved_content_id"], job["stage"], job["attempts"],
+        ))
+        if result.rowcount != 1:
+            return False
+        if persist is not None:
+            persist(connection)
+        if status == "failed" and job["stage"] == "safety_scan":
+            _clean_failed_safety_dependents(connection, job["saved_content_id"])
+        return True
+
+
+def stage_assets(item_id):
+    with database.connect() as connection:
+        return connection.execute("""
+            SELECT id, position, storage_key, object_bucket, mime_type, thumbnails, ocr_processed_at
+            FROM curio.media_asset WHERE saved_content_id = %s ORDER BY position
+        """, (item_id,)).fetchall()
+
+
+def mark_assets_infected(connection, asset_ids):
+    connection.execute("UPDATE curio.media_asset SET infected = true WHERE id = ANY(%s)", (asset_ids,))
+
+
+def store_thumbnails(connection, asset_id, width, height, thumbnails):
+    connection.execute("""
+        UPDATE curio.media_asset SET width = %s, height = %s, thumbnails = %s WHERE id = %s
+    """, (width, height, Jsonb(thumbnails), asset_id))
+
+
+def store_visual_metadata(connection, asset_id, colors, phash):
+    connection.execute("""
+        UPDATE curio.media_asset SET dominant_colors = %s, phash = %s WHERE id = %s
+    """, (Jsonb(colors), phash, asset_id))
+
+
+def store_vision_caption(connection, asset_id, caption, keywords):
+    connection.execute("""
+        INSERT INTO curio.evidence_segment (id, media_asset_id, source_kind, raw_text, keywords)
+        VALUES (%s, %s, 'vision_caption', %s, %s)
+        ON CONFLICT (media_asset_id) WHERE source_kind = 'vision_caption'
+        DO UPDATE SET raw_text = excluded.raw_text, keywords = excluded.keywords
+    """, (uuid4(), asset_id, caption, keywords))
+
+
+def list_stage_evidence(item_id):
+    with database.connect() as connection:
+        return connection.execute("""
+            SELECT evidence.id, evidence.raw_text, evidence.source_kind, evidence.keywords
+            FROM curio.evidence_segment AS evidence
+            JOIN curio.media_asset AS asset ON asset.id = evidence.media_asset_id
+            WHERE asset.saved_content_id = %s AND NOT asset.infected
+              AND evidence.source_kind IN ('ocr', 'vision_caption')
+            ORDER BY asset.position, evidence.source_kind, evidence.bounding_box[2], evidence.bounding_box[1], evidence.id
+        """, (item_id,)).fetchall()
+
+
+def store_stage_tag_suggestions(connection, item_id, suggestions):
+    # Reuse the existing review queue without publishing a job for the legacy worker to claim.
+    connection.execute("""
+        INSERT INTO curio.enrichment_job (saved_content_id, status, tag_suggestions)
+        SELECT %s, 'complete', COALESCE(jsonb_agg(entry.value ORDER BY entry.ordinality), '[]'::jsonb)
+        FROM curio.saved_content AS item
+        CROSS JOIN LATERAL jsonb_array_elements(%s) WITH ORDINALITY AS entry
+        WHERE item.id = %s AND NOT EXISTS (
+            SELECT 1 FROM unnest(item.tags) AS tag WHERE lower(tag) = lower(entry.value ->> 'tag')
+        )
+        ON CONFLICT (saved_content_id) DO UPDATE SET tag_suggestions = excluded.tag_suggestions
+    """, (item_id, Jsonb(suggestions), item_id))
 
 
 def claim():

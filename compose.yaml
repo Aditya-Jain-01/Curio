@@ -1,6 +1,6 @@
 services:
   db:
-    image: postgres:16
+    image: pgvector/pgvector:pg16
     environment:
       POSTGRES_USER: curio
       POSTGRES_PASSWORD: curio
@@ -20,10 +20,13 @@ services:
     environment:
       DATABASE_URL: postgresql://curio:curio@db:5432/curio
       CURIO_UPLOADS_DIR: /var/lib/curio/uploads
-      CURIO_ENRICHMENT_ENABLED: "1"
-      CURIO_OLLAMA_URL: ${CURIO_OLLAMA_URL:-http://host.docker.internal:11434}
-      CURIO_OLLAMA_MODEL: ${CURIO_OLLAMA_MODEL:-}
-    command: ["sh", "-c", "python -m backend.data_access.database && exec uvicorn backend.main:app --host 0.0.0.0 --port 8000"]
+      CURIO_ENRICHMENT_ENABLED: "0"
+      CURIO_CORS_ORIGINS: ${CURIO_CORS_ORIGINS:-}
+      CURIO_RATE_LIMIT_RPS: ${CURIO_RATE_LIMIT_RPS:-20}
+      CURIO_RATE_LIMIT_BURST: ${CURIO_RATE_LIMIT_BURST:-60}
+      CURIO_PUBLIC_MODE: ${CURIO_PUBLIC_MODE:-0}
+      CURIO_ACCESS_PASSWORD: ${CURIO_ACCESS_PASSWORD:-}
+    command: ["sh", "-c", "python -m backend.data_access.database --wait-for-db && exec uvicorn backend.main:app --host 0.0.0.0 --port 8000 --no-access-log"]
     depends_on:
       db:
         condition: service_healthy
@@ -31,10 +34,28 @@ services:
       - originals:/var/lib/curio/uploads
       - ocr-cache:/home/curio/.paddlex
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/saved-items', timeout=3).close()"]
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()"]
       interval: 5s
       timeout: 5s
       retries: 12
+
+  worker:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: ["python", "-m", "backend.worker"]
+    environment:
+      DATABASE_URL: postgresql://curio:curio@db:5432/curio
+      CURIO_UPLOADS_DIR: /var/lib/curio/uploads
+      CURIO_OLLAMA_URL: ${CURIO_OLLAMA_URL:-http://host.docker.internal:11434}
+      CURIO_OLLAMA_MODEL: ${CURIO_OLLAMA_MODEL:-}
+    depends_on:
+      backend:
+        condition: service_healthy
+    stop_grace_period: 2m
+    volumes:
+      - originals:/var/lib/curio/uploads
+      - ocr-cache:/home/curio/.paddlex
 
   frontend:
     build:
@@ -50,7 +71,7 @@ services:
     ports:
       - "127.0.0.1:${CURIO_WEB_PORT:-3000}:3000"
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/saved-items').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
       interval: 5s
       timeout: 5s
       retries: 12

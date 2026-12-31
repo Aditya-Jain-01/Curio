@@ -1,13 +1,17 @@
 import json
 import logging
 import os
+from time import monotonic
 from urllib.error import URLError
 from urllib.request import Request, urlopen
 
+from botocore.exceptions import BotoCoreError, ClientError
+
 from backend.business_logic import ocr
-from backend.business_logic.media_types import detect_media_type
+from backend.media_types import detect_media_type
+from backend.business_logic.stages import ocr_stage, safety_scan, tags_stage, thumbnail, vision_caption, visual_meta
 from backend.business_logic.tag_automation import rule_suggestion, suggest_tags
-from backend.data_access import automation_repository, database, enrichment_repository
+from backend.data_access import automation_repository, database, enrichment_repository, media_storage, upload_repository
 
 
 logger = logging.getLogger(__name__)
@@ -15,6 +19,13 @@ LINK_CATEGORIES = {
     "youtube_video": "YouTube", "youtube_short": "YouTube", "instagram_reel": "Instagram",
     "article": "Article", "video": "Video", "image": "Image",
 }
+_STAGE_HANDLERS = {
+    "safety_scan": safety_scan, "thumbnail": thumbnail, "visual_meta": visual_meta,
+    "ocr": ocr_stage, "vision_caption": vision_caption, "tags": tags_stage,
+}
+_RETRY_DELAYS = (15, 60, 300)
+_STAGE_LEASE_SECONDS = 600
+_ORPHAN_SWEEP_SECONDS = 60
 
 
 def _excerpt(text, limit):
@@ -102,11 +113,59 @@ def process_next(provider=propose):
     return True
 
 
-def run(stop):
-    while not stop.is_set():
-        try:
-            if process_next():
+def process_next_stage():
+    job = enrichment_repository.claim_next_stage(_STAGE_LEASE_SECONDS, len(_RETRY_DELAYS) + 1)
+    if job is None:
+        return False
+    try:
+        result = _STAGE_HANDLERS[job["stage"]].run(job)
+        if result.error_code:
+            enrichment_repository.mark_stage_failed(
+                job, result.error_code, provenance=result.provenance, persist=result.persist,
+            )
+        else:
+            enrichment_repository.mark_stage_completed(job, result.provenance, result.persist)
+    except Exception as error:
+        code = type(error).__name__
+        attempt = job["attempts"]
+        delay = _RETRY_DELAYS[attempt - 1] if attempt <= len(_RETRY_DELAYS) else None
+        logger.warning("Enrichment stage %s failed (%s)", job["stage"], code)
+        enrichment_repository.mark_stage_failed(job, code, delay)
+    return True
+
+
+def reconcile_expired_uploads():
+    removed = 0
+    with database.connect() as connection:
+        for reservation in upload_repository.list_expired_reservations(connection, limit=20):
+            try:
+                media_storage.delete_abandoned_upload(reservation)
+            except (OSError, BotoCoreError, ClientError) as error:
+                logger.warning("Upload cleanup failed (%s)", type(error).__name__)
+                upload_repository.defer_cleanup(connection, reservation["id"])
                 continue
-        except Exception as error:
-            logger.warning("Enrichment queue temporarily unavailable (%s)", type(error).__name__)
-        stop.wait(2)
+            upload_repository.delete_reservation(connection, reservation["id"])
+            removed += 1
+    return removed
+
+
+def run(stop):
+    next_sweep = 0
+    while not stop.is_set():
+        if monotonic() >= next_sweep:
+            next_sweep = monotonic() + _ORPHAN_SWEEP_SECONDS
+            try:
+                reconcile_expired_uploads()
+            except Exception as error:
+                logger.warning("Upload cleanup temporarily unavailable (%s)", type(error).__name__)
+        did_work = False
+        for process in (process_next_stage, process_next):
+            if stop.is_set():
+                return
+            # Run both queues during the upload transition so legacy captures still enrich.
+            try:
+                did_work = process() or did_work
+            except Exception as error:
+                logger.warning("Enrichment queue temporarily unavailable (%s)", type(error).__name__)
+        if not did_work:
+            stop.wait(2)

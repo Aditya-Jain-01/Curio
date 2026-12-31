@@ -3,7 +3,7 @@ from pathlib import Path
 from threading import Lock
 from uuid import UUID
 
-from backend.business_logic import saved_items
+from backend.business_logic import image_safety, saved_items
 from backend.data_access import database, local_storage
 
 
@@ -36,14 +36,16 @@ def recognize(data: bytes) -> list[tuple[str, tuple[int, int, int, int]]]:
     import cv2
     import numpy as np
 
-    pixels = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
-    if pixels is None:
-        raise InvalidImageError("Could not decode the saved image")
-
+    try:
+        image_safety.check_header(data)
+    except ValueError as error:
+        raise InvalidImageError(str(error)) from error
     regions = []
-    # Serialize model initialization and inference. One predictor serves the
-    # process, even when users process several pages at the same time.
+    # Bound decoded images and predictor use to one request at a time.
     with _prediction_lock:
+        pixels = cv2.imdecode(np.frombuffer(data, dtype=np.uint8), cv2.IMREAD_COLOR)
+        if pixels is None:
+            raise InvalidImageError("Could not decode the saved image")
         for result in _get_reader().predict(pixels):
             for text, box in zip(result["rec_texts"], result["rec_boxes"], strict=True):
                 if text.strip():
