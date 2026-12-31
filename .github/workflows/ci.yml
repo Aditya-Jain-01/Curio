@@ -58,6 +58,13 @@ jobs:
       - name: Run retrieval benchmark gate
         run: uv run --no-sync python tests/eval_retrieval.py
 
+      - name: Run chat citation and abstention eval gate
+        env:
+          LANGFUSE_PUBLIC_KEY: ${{ secrets.LANGFUSE_PUBLIC_KEY }}
+          LANGFUSE_SECRET_KEY: ${{ secrets.LANGFUSE_SECRET_KEY }}
+          LANGFUSE_BASE_URL: ${{ secrets.LANGFUSE_BASE_URL }}
+        run: uv run --no-sync python tests/eval_chat.py
+
       - name: Smoke-test backend container readiness
         env:
           COMPOSE_PROJECT_NAME: curio-ci-smoke

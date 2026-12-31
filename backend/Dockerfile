@@ -7,9 +7,12 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
+ARG CURIO_PREFETCH_OCR=0
 ENV UV_LINK_MODE=copy \
     UV_PYTHON_DOWNLOADS=never \
     PYTHONUNBUFFERED=1 \
+    HOME=/home/curio \
+    PADDLEX_HOME=/home/curio/.paddlex \
     PATH="/app/.venv/bin:${PATH}"
 
 COPY pyproject.toml uv.lock README.md ./
@@ -22,5 +25,6 @@ RUN --mount=type=cache,target=/root/.cache/uv uv sync --locked --no-dev \
     && install -d -o curio -g curio /var/lib/curio/uploads /home/curio/.paddlex
 
 USER curio
-EXPOSE 8000
-CMD ["sh", "-c", "exec uvicorn backend.main:app --host 0.0.0.0 --port \"${PORT:-8000}\" --no-access-log"]
+RUN if [ "$CURIO_PREFETCH_OCR" = "1" ]; then python -c "from backend.business_logic.ocr import _get_reader; _get_reader()"; fi
+EXPOSE 7860 8000
+CMD ["python", "-m", "backend.start_space"]
