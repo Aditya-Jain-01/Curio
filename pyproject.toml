@@ -31,6 +31,7 @@ ai-native = [
     "langchain-anthropic>=1,<2",
 ]
 langfuse = ["langfuse>=5.4,<6"]
+mcp = ["mcp>=1.9,<2"]
 
 [project.scripts]
 curio = "backend:main"
