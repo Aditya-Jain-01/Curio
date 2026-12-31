@@ -35,7 +35,7 @@ CURIO_LLM_MODEL=your-provider-model-id
 
 For a native provider such as Anthropic, install `uv sync --extra ai-native` and use `CURIO_CHAT_PROVIDER=langchain`, `CURIO_CHAT_MODEL_PROVIDER=anthropic`, `CURIO_CHAT_MODEL`, and `ANTHROPIC_API_KEY`. Other native providers require the corresponding LangChain integration and its own credential settings.
 
-When running a command that uses an adapter, pass its extra and load your local settings with `uv run --extra ai-compatible --env-file .env` or `uv run --extra ai-native --env-file .env`. The current item reader’s Ask feature still uses local keyword matching. The provider settings are for the upcoming agent workflow.
+The standard backend install includes LangGraph and its PostgreSQL checkpointer. To use a model adapter with Ask, pass the adapter's extra and load your local settings with `uv run --extra ai-compatible --env-file .env` or `uv run --extra ai-native --env-file .env`.
 
 ## Project status
 

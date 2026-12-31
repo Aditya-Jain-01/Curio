@@ -860,6 +860,9 @@ source = { editable = "." }
 dependencies = [
     { name = "boto3" },
     { name = "fastapi", extra = ["standard"] },
+    { name = "langchain-core" },
+    { name = "langgraph" },
+    { name = "langgraph-checkpoint-postgres" },
     { name = "paddleocr" },
     { name = "paddlepaddle" },
     { name = "psycopg", extra = ["binary"] },
@@ -868,7 +871,6 @@ dependencies = [
 [package.optional-dependencies]
 ai = [
     { name = "fastembed" },
-    { name = "langchain-core" },
     { name = "langchain-google-genai" },
     { name = "langchain-groq" },
     { name = "langchain-ollama" },
@@ -881,12 +883,7 @@ ai-native = [
     { name = "langchain-anthropic" },
 ]
 langfuse = [
-    { name = "langchain-core" },
     { name = "langfuse" },
-]
-langgraph = [
-    { name = "langgraph" },
-    { name = "langgraph-checkpoint-postgres" },
 ]
 
 [package.metadata]
@@ -896,20 +893,19 @@ requires-dist = [
     { name = "fastembed", marker = "extra == 'ai'", specifier = ">=0.7,<1" },
     { name = "langchain", marker = "extra == 'ai-native'", specifier = ">=1,<2" },
     { name = "langchain-anthropic", marker = "extra == 'ai-native'", specifier = ">=1,<2" },
-    { name = "langchain-core", marker = "extra == 'ai'", specifier = ">=1.4,<2" },
-    { name = "langchain-core", marker = "extra == 'langfuse'", specifier = ">=1.4,<2" },
+    { name = "langchain-core", specifier = ">=1.4,<2" },
     { name = "langchain-google-genai", marker = "extra == 'ai'", specifier = ">=4.5,<5" },
     { name = "langchain-groq", marker = "extra == 'ai'", specifier = ">=1,<2" },
     { name = "langchain-ollama", marker = "extra == 'ai'", specifier = ">=1.2,<2" },
     { name = "langchain-openai", marker = "extra == 'ai-compatible'", specifier = ">=1,<2" },
     { name = "langfuse", marker = "extra == 'langfuse'", specifier = ">=5.4,<6" },
-    { name = "langgraph", marker = "extra == 'langgraph'", specifier = ">=1,<2" },
-    { name = "langgraph-checkpoint-postgres", marker = "extra == 'langgraph'", specifier = ">=3,<4" },
+    { name = "langgraph", specifier = ">=1,<2" },
+    { name = "langgraph-checkpoint-postgres", specifier = ">=3,<4" },
     { name = "paddleocr", specifier = ">=3.8.0" },
     { name = "paddlepaddle", specifier = ">=3.3.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.3.10" },
 ]
-provides-extras = ["ai", "ai-compatible", "ai-native", "langgraph", "langfuse"]
+provides-extras = ["ai", "ai-compatible", "ai-native", "langfuse"]
 
 [[package]]
 name = "detect-installer"
