@@ -30,6 +30,10 @@ class RepeatedImageError(Exception):
     pass
 
 
+class RejectedImageError(Exception):
+    pass
+
+
 @dataclass(frozen=True)
 class _Image:
     filename: str
@@ -99,10 +103,12 @@ def save_item_with_images(uploads: list[tuple[str, bytes]], note: str | None, de
     except UniqueViolation as error:
         if error.diag.constraint_name != "uq_media_asset_sha256":
             raise
-        existing_id = database.get_item_id_by_hash(image.digest)
-        if existing_id is None:
+        existing = database.find_duplicate_asset(image.digest)
+        if existing is None:
             raise
-        raise DuplicateImageError(existing_id) from error
+        if existing["access_state"] == "rejected":
+            raise RejectedImageError("This image did not pass safety checks") from error
+        raise DuplicateImageError(existing["saved_content_id"]) from error
 
     metadata["metadata_editable"] = True
     metadata["enrichment_status"] = "pending"
@@ -256,17 +262,25 @@ def suggest_metadata(saved_item_id: UUID) -> dict | None:
     return {"title": title, "description": description}
 
 
-def get_image(saved_item_id: UUID, position: int = 0) -> bytes | Path | None:
-    item = database.get_item(saved_item_id) if database.is_configured() else None
-    images = item["images"] if item else []
-    asset = next((image for image in images if image["position"] == position), None)
-    if item is not None and asset is None:
-        return None
-    storage_key = asset["storage_key"] if asset else f"{saved_item_id.hex}/{_image_name(position)}"
+def get_image(saved_item_id: UUID, position: int = 0, tier: str = "original") -> bytes | Path | None:
+    return get_original(saved_item_id, position, tier=tier)[0]
+
+
+def get_original(saved_item_id: UUID, position: int, tier: str = "original") -> tuple[bytes | Path | None, str]:
+    asset = database.get_original_asset(saved_item_id, position) if database.is_configured() else None
+    mime_type = (asset and asset["mime_type"]) or "image/png"
+    if asset is not None and asset["access_state"] != "ready":
+        return None, mime_type
+    thumbnails = (asset and asset.get("thumbnails")) or {}
+    if tier != "original" and thumbnails.get(tier):
+        storage_key = thumbnails[tier]
+        mime_type = "image/webp"
+    else:
+        storage_key = asset["storage_key"] if asset else f"{saved_item_id.hex}/{_image_name(position)}"
     if asset and asset["object_bucket"]:
         try:
-            return object_storage.get_image(asset["object_bucket"], storage_key)
+            return object_storage.get_image(asset["object_bucket"], storage_key), mime_type
         except (BotoCoreError, ClientError) as error:
             raise StorageError("Could not read image from storage") from error
 
-    return local_storage.get_image_path(storage_key)
+    return local_storage.get_image_path(storage_key), mime_type

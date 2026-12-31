@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { uploadEntry } from "./capture-entry.mjs";
+import { captureFile } from "./direct-upload.mjs";
 import { request, useResource } from "./library";
 
 function hasPendingEntries(batch) {
@@ -30,7 +30,7 @@ function BatchEntry({ batchId, entry, refresh }) {
     setError("");
     try {
       if (item) await request(`/capture-batches/${batchId}/entries/${entry.id}/retry-text`, { method: "POST" });
-      else await uploadEntry(request, batchId, entry.id, file);
+      else await captureFile(request, batchId, entry.id, file);
       window.dispatchEvent(new Event("curio:saved-items-changed"));
     } catch (error) {
       setError(error.message);
@@ -48,7 +48,7 @@ function BatchEntry({ batchId, entry, refresh }) {
         {error && <p role="alert">{error}</p>}
         {(!item || (failed && entry.filename)) && (
           <form onSubmit={recover}>
-            {!item && <label>Reselect {title}<input name="image" type="file" accept="image/png" required /></label>}
+            {!item && <label>Reselect {title}<input name="image" type="file" accept="image/png,image/jpeg,image/webp,image/gif" required /></label>}
             <button type="submit" className="secondary" disabled={busy}>
               {busy ? "Retrying…" : item ? "Retry text" : "Retry upload"}
             </button>

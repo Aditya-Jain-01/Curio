@@ -7,15 +7,20 @@ from fastapi import Path as PathParameter
 from fastapi.responses import FileResponse
 from pydantic import ValidationError
 
-from backend.business_logic import ocr, processing, saved_items
+from backend.business_logic import ask, browse, image_safety, ocr, processing, saved_items
+from backend.media_types import MediaType
 from backend.data_access import database, enrichment_repository
 from backend.controllers.schemas import (
+    AskPassage,
+    AskPassageQuery,
     ExtractedMentionResponse,
     ExtractedTextResponse,
     LinkCapture,
     NoteCapture,
     SavedItemDetail,
+    SavedItemFacets,
     SavedItemMetadata,
+    SavedItemPage,
     SavedItemResponse,
     SavedItemSuggestions,
 )
@@ -26,7 +31,8 @@ MAX_IMAGE_BYTES = 5 * 1024 * 1024
 MAX_IMAGES_PER_ITEM = 10
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 IMAGE_RESPONSES = {
-    200: {"content": {"image/png": {"schema": {"type": "string", "format": "binary"}}}},
+    200: {"content": {mime: {"schema": {"type": "string", "format": "binary"}}
+                      for mime in ("image/png", "image/jpeg", "image/gif", "image/webp")}},
     404: {"description": "Saved image not found"},
 }
 
@@ -37,6 +43,10 @@ def read_png(upload: UploadFile) -> bytes:
         raise HTTPException(status_code=413, detail="Image exceeds 5 MiB")
     if not data.startswith(PNG_SIGNATURE):
         raise HTTPException(status_code=415, detail="Expected a PNG upload")
+    try:
+        image_safety.check_header(data)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
     return data
 
 
@@ -64,7 +74,7 @@ def create_saved_item(
 
     try:
         return saved_items.save_item_with_images(uploads, note, metadata.model_dump(exclude_none=True))
-    except saved_items.RepeatedImageError as error:
+    except (saved_items.RepeatedImageError, saved_items.RejectedImageError) as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except saved_items.DuplicateImageError as error:
         raise HTTPException(
@@ -99,6 +109,36 @@ def create_link(payload: LinkCapture):
 def list_saved_items(q: str | None = None, category: str | None = None, tag: str | None = None,
                      folder: UUID | None = None, review: Literal["tags"] | None = None):
     return saved_items.list_items(q, category, tag, folder, review_tags=review == "tags")
+
+
+@router.get("/saved-items/page", response_model=SavedItemPage)
+def list_saved_item_page(
+    q: Annotated[str | None, Query(max_length=500)] = None,
+    category: Annotated[str | None, Query(max_length=80)] = None,
+    tag: Annotated[str | None, Query(max_length=80)] = None,
+    folder: UUID | None = None, review: Literal["tags"] | None = None, kind: MediaType | None = None,
+    sort: Literal["newest", "oldest", "title"] = "newest",
+    after: Annotated[str | None, Query(max_length=24000)] = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 40,
+    metadata_only: bool = False,
+):
+    try:
+        return browse.list_page(query=q, category=category, tag=tag, media_type=kind, folder_id=folder,
+                                review_tags=review == "tags", sort=sort, cursor=after, limit=limit, metadata_only=metadata_only)
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
+
+
+@router.get("/saved-items/facets", response_model=SavedItemFacets)
+def saved_item_facets():
+    return browse.facets()
+
+
+@router.post("/saved-items/passages", response_model=list[AskPassage])
+def ask_passages(payload: AskPassageQuery):
+    if "\x00" in payload.category:
+        raise HTTPException(422, "Invalid category")
+    return ask.find_passages(payload.question, payload.category, payload.attached_ids)
 
 
 @router.delete("/saved-items/{saved_item_id}/tag-suggestions", status_code=204)
@@ -173,8 +213,8 @@ def process_saved_image(saved_item_id: UUID, position: Annotated[int, PathParame
     response_class=FileResponse,
     responses=IMAGE_RESPONSES,
 )
-def get_saved_item_image(saved_item_id: UUID) -> Response:
-    return _image_response(saved_item_id, 0)
+def get_saved_item_image(saved_item_id: UUID, tier: Literal["sm", "md", "original"] = "original") -> Response:
+    return _image_response(saved_item_id, 0, tier=tier)
 
 
 @router.get(
@@ -183,19 +223,21 @@ def get_saved_item_image(saved_item_id: UUID) -> Response:
     responses=IMAGE_RESPONSES,
 )
 def get_saved_item_image_at_position(
-    saved_item_id: UUID, position: Annotated[int, PathParameter(ge=0)]
+    saved_item_id: UUID,
+    position: Annotated[int, PathParameter(ge=0)],
+    tier: Literal["sm", "md", "original"] = "original",
 ) -> Response:
-    return _image_response(saved_item_id, position)
+    return _image_response(saved_item_id, position, tier=tier)
 
 
-def _image_response(saved_item_id: UUID, position: int) -> Response:
+def _image_response(saved_item_id: UUID, position: int, tier: str = "original") -> Response:
     try:
-        image = saved_items.get_image(saved_item_id, position)
+        image, mime_type = saved_items.get_original(saved_item_id, position, tier=tier)
     except saved_items.StorageError as error:
         raise HTTPException(status_code=502, detail=str(error)) from error
 
     if image is None:
         raise HTTPException(status_code=404, detail="Saved image not found")
     if isinstance(image, Path):
-        return FileResponse(image, media_type="image/png")
-    return Response(image, media_type="image/png")
+        return FileResponse(image, media_type=mime_type)
+    return Response(image, media_type=mime_type)

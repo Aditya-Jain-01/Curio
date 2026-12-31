@@ -14,11 +14,17 @@ export function sourceTitle(item) {
 
 function ItemPreview({ item, search }) {
   const [failed, setFailed] = useState(false);
-  if (item.kind === "image" && !failed) {
+  if (item.kind === "image" && !failed && (!item.image_access || item.image_access === "ready")) {
+    const position = item.ocr_match?.position ?? 0;
+    const sized = position === 0 && item.image_width && item.image_height;
     return (
       <span className={search ? "search-thumbnail" : "artifact-image"} aria-hidden="true">
-        <img src={`/api/saved-items/${encodeURIComponent(item.saved_item_id)}/images/${item.ocr_match?.position ?? 0}`}
-          alt="" loading="lazy" onError={() => setFailed(true)} />
+        <img
+          src={`/api/saved-items/${encodeURIComponent(item.saved_item_id)}/images/${position}?tier=sm`}
+          width={sized ? item.image_width : undefined}
+          height={sized ? item.image_height : undefined}
+          alt="" loading="lazy" onError={() => setFailed(true)}
+        />
       </span>
     );
   }
@@ -47,6 +53,7 @@ function excerpt(item, query) {
 }
 
 const one = (value) => typeof value === "string" ? value : "";
+const checkingImages = (page) => page.items.some((item) => item.image_access === "pending");
 
 export default function Browse({ filters = {}, search = false, collections = false, home = false }) {
   const router = useRouter();
@@ -62,14 +69,13 @@ export default function Browse({ filters = {}, search = false, collections = fal
   const isLibrary = path === "/library";
   const review = isLibrary && filters.review === "tags" ? "tags" : "";
   const folders = useResource(isLibrary || search ? "/folders" : null);
-  const all = useResource("/saved-items");
+  const facets = useResource("/saved-items/facets");
+  const after = one(filters.after);
   const searchParams = new URLSearchParams();
-  if (q) searchParams.set("q", q);
-  if (tag) searchParams.set("tag", tag);
-  if (folder) searchParams.set("folder", folder);
-  if (review) searchParams.set("review", review);
-  const matching = useResource(searchParams.size ? `/saved-items?${searchParams}` : null);
-  const source = searchParams.size ? matching : all;
+  for (const [key, value] of Object.entries({q, category, kind, tag, folder, review, sort, after})) {
+    if (value) searchParams.set(key, value);
+  }
+  const source = useResource(`/saved-items/page?${searchParams}`, checkingImages);
   const searchInput = useRef(null);
   const restoredHash = useRef("");
   const pendingFilters = useRef(null);
@@ -88,21 +94,10 @@ export default function Browse({ filters = {}, search = false, collections = fal
     (result || searchInput.current)?.focus({ preventScroll: true });
     result?.scrollIntoView({ block: "nearest" });
   }, [search, source.data, source.error]);
-  const categories = [...new Set((all.data ?? []).map((item) => item.category).filter(Boolean))].sort();
-  const tags = new Map();
-  for (const item of all.data ?? []) {
-    for (const label of item.tags ?? []) {
-      const key = label.toLowerCase();
-      if (!tags.has(key)) tags.set(key, label);
-    }
-  }
+  const categories = facets.data?.categories ?? [];
+  const tags = new Map((facets.data?.tags ?? []).map((label) => [label.toLowerCase(), label]));
   if (tag && !tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
-  const entries = (source.data ?? []).filter((item) => (
-    (!kind || item.media_type === kind) &&
-    (!category || (category === "inbox" ? !item.category : item.category === category))
-  ));
-  if (sort === "oldest") entries.reverse();
-  if (sort === "title") entries.sort((a, b) => sourceTitle(a).localeCompare(sourceTitle(b)));
+  const entries = source.data?.items ?? [];
 
   function href(nextPath, overrides = {}) {
     const params = new URLSearchParams(Object.entries({ q, category, kind, tag, folder, review, view: view === "grid" ? "" : view, sort: sort === "newest" ? "" : sort, ...overrides }).filter(([, value]) => value));
@@ -125,18 +120,18 @@ export default function Browse({ filters = {}, search = false, collections = fal
   const title = review ? "Tag review" : search ? "Search" : collections ? "Collections" : folder ? selectedFolder?.name || "Folder" :
     category === "inbox" ? "Inbox" : category || (home ? "Home" : "Library");
   const origin = search ? "search" : collections ? "collections" : home ? "home" : "library";
-  const itemLink = (item, extras) => href(`/items/${encodeURIComponent(item.saved_item_id)}`, { from: origin, ...extras });
+  const itemLink = (item, extras) => href(`/items/${encodeURIComponent(item.saved_item_id)}`, { from: origin, after, ...extras });
 
   return (
     <section className={`browse-shell${search ? " search-screen" : ""}`}>
-      <div className="browse-heading"><h1>{title}</h1>{source.data && !search && <span>{entries.length} {entries.length === 1 ? "item" : "items"}</span>}</div>
+      <div className="browse-heading"><h1>{title}</h1></div>
       {isLibrary && <FolderNavigation folder={folder} resource={folders} />}
       {category === "inbox" && <InboxBatch batchId={batch} />}
       <div className="browse-tools">
         {!search && (
           <nav className="collection-tabs" aria-label="Library views">
             <Link href={href(path, { category: "", folder: "", review: "" })} aria-current={!category && !folder && !review ? "page" : undefined}>{collections ? "All collections" : "Recent"}</Link>
-            <Link href={href("/library", { category: "inbox", folder: "", review: "" })} aria-current={category === "inbox" ? "page" : undefined}>Inbox{all.data ? ` ${all.data.filter((item) => !item.category).length}` : ""}</Link>
+            <Link href={href("/library", { category: "inbox", folder: "", review: "" })} aria-current={category === "inbox" ? "page" : undefined}>Inbox{facets.data ? ` ${facets.data.inbox_count}` : ""}</Link>
             {isLibrary && <Link href="/library?review=tags" aria-current={review ? "page" : undefined}>Review tags</Link>}
             {categories.map((name) => <Link key={name} href={href(path, { category: name, folder: "", review: "" })} aria-current={category === name ? "page" : undefined}>{name}</Link>)}
           </nav>
@@ -187,7 +182,7 @@ export default function Browse({ filters = {}, search = false, collections = fal
       {source.error && <p role="alert" className="panel feedback">{source.error} <button className="secondary" onClick={source.reload}>Retry</button></p>}
       {!source.data && !source.error && <p role="status">Loading saved items…</p>}
       {search && source.data && <p className="search-count" role="status">{q || kind || category || tag || folder
-        ? `${entries.length} ${entries.length === 1 ? "result" : "results"}`
+        ? `${entries.length} ${entries.length === 1 ? "result" : "results"}${after || source.data.next_cursor ? " on this page" : ""}`
         : "Recent items"}</p>}
       {source.data && !entries.length && <p className="panel">{search && q ? "No results match your search. Try a different term or clear a filter." : q || kind || category || tag ? "No items match these filters." : review ? "No tag suggestions to review." : folder ? "Add a saved item to this folder from its details." : "Capture a file, link, or note to start your library."}</p>}
       <ul className="artifact-list" data-layout={search ? "results" : view}>
@@ -214,6 +209,10 @@ export default function Browse({ filters = {}, search = false, collections = fal
           );
         })}
       </ul>
+      {(after || source.data?.next_cursor) && <nav className="actions" aria-label="Result pages">
+        {after && <Link href={href(path)}>First page</Link>}
+        {source.data?.next_cursor && <Link href={href(path, { after: source.data.next_cursor })}>Next page</Link>}
+      </nav>}
     </section>
   );
 }

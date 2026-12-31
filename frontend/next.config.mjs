@@ -8,7 +8,7 @@ export default {
     return [{ source: "/books", destination: "/search", permanent: false }];
   },
   async rewrites() {
-    return ["saved-items", "capture-batches", "folders", "automation"].map((resource) => ({
+    return ["saved-items", "capture-batches", "folders", "automation", "v2"].map((resource) => ({
       source: `/api/${resource}/:path*`,
       destination: `${apiOrigin}/${resource}/:path*`,
     }));

@@ -8,12 +8,24 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from backend.business_logic import image_safety
 from backend.data_access import database, local_storage
 from backend.main import app
 from test_saved_item_sources import make_png
 
 
 class CaptureBatchContractTest(unittest.TestCase):
+    def test_legacy_upload_routes_check_dimensions_before_storage(self):
+        image = make_png("red")
+        with patch.object(image_safety, "MAX_IMAGE_PIXELS", 1):
+            client = TestClient(app)
+            for path in ("/saved-items", f"/capture-batches/{uuid4()}/entries/{uuid4()}/file"):
+                with self.subTest(path=path):
+                    send = client.post if path == "/saved-items" else client.put
+                    response = send(path, files={"image": ("source.png", image, "image/png")})
+                    self.assertEqual(response.status_code, 422)
+                    self.assertIn("pixel limit", response.json()["detail"])
+
     def test_manifest_requires_idempotency_key(self):
         response = TestClient(app).post("/capture-batches", json={
             "entries": [{"client_entry_id": "note", "kind": "note", "note": "Standalone note"}],

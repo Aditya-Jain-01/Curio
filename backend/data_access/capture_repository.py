@@ -68,12 +68,6 @@ def read_entry(connection, entry_id):
     return connection.execute(_read_entry("WHERE entry.id = %s"), (entry_id,)).fetchone()
 
 
-def find_duplicate(connection, digest):
-    return connection.execute("""
-        SELECT saved_content_id FROM curio.media_asset WHERE sha256 = %s
-    """, (digest,)).fetchone()["saved_content_id"]
-
-
 def requeue_text(connection, item_id):
     connection.execute("""
         UPDATE curio.enrichment_job

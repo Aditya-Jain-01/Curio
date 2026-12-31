@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { request } from "./library";
-import { saveLink, saveNote, stageFiles, uploadEntry } from "./capture-entry.mjs";
+import { saveLink, saveNote, stageFiles } from "./capture-entry.mjs";
+import { ACCEPTED_TYPES, captureFile, MAX_BYTES } from "./direct-upload.mjs";
 
 const modes = [["files", "Pick files"], ["link", "Paste link"], ["note", "Write note"]];
 
@@ -19,12 +20,12 @@ export default function CaptureDialog({ onSaved }) {
 
   function addFiles(files) {
     const additions = Array.from(files);
-    if (additions.some((file) => !file.name.toLowerCase().endsWith(".png") || !file.size || file.size > 5 * 1024 * 1024)) {
-      setValidation("Choose nonempty PNGs that are 5 MiB or smaller.");
+    if (additions.some((file) => !ACCEPTED_TYPES.includes(file.type) || !file.size || file.size > MAX_BYTES)) {
+      setValidation("Choose nonempty PNG, JPEG, WebP, or GIF images up to 256 MiB.");
       return;
     }
     if (stagedFiles.length + additions.length > 10) {
-      setValidation("Choose up to ten PNGs.");
+      setValidation("Choose up to ten images.");
       return;
     }
     setStagedFiles([...stagedFiles, ...additions]);
@@ -35,7 +36,7 @@ export default function CaptureDialog({ onSaved }) {
     setQueue((current) => current.map((entry) => entry.id === row.id ? { ...entry, state: "Saving", error: "" } : entry));
     try {
       let saved;
-      if (row.mode === "files") saved = await uploadEntry(request, row.batchId, row.id, row.file);
+      if (row.mode === "files") saved = await captureFile(request, row.batchId, row.id, row.file);
       else if (row.mode === "note") saved = await saveNote(request, row.note, row.id);
       else saved = await saveLink(request, row.url, row.id);
       setQueue((current) => current.map((entry) => entry.id === row.id ? {
@@ -91,7 +92,7 @@ export default function CaptureDialog({ onSaved }) {
     const note = fields.get("note") ?? "";
     const url = (fields.get("url") ?? "").trim();
     if ((mode === "files" && !files.length) || (mode === "note" && !note.trim()) || (mode === "link" && !url)) {
-      setValidation(mode === "files" ? "Choose a PNG." : mode === "link" ? "Enter a link." : "Write a note.");
+      setValidation(mode === "files" ? "Choose an image." : mode === "link" ? "Enter a link." : "Write a note.");
       return;
     }
     setValidation("");
@@ -131,8 +132,8 @@ export default function CaptureDialog({ onSaved }) {
                 <div className="capture-drop"
                   onDragOver={(event) => event.preventDefault()}
                   onDrop={(event) => { event.preventDefault(); addFiles(event.dataTransfer.files); }}>
-                  <label>Drop PNGs here or choose files
-                    <input type="file" accept="image/png" multiple onChange={(event) => {
+                  <label>Drop images here or choose files
+                    <input type="file" accept="image/png,image/jpeg,image/webp,image/gif" multiple onChange={(event) => {
                       addFiles(event.currentTarget.files);
                       event.currentTarget.value = "";
                     }} />

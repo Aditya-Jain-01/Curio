@@ -5,8 +5,10 @@ from fastapi import APIRouter, File, Header, HTTPException, UploadFile
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from backend.business_logic import capture, saved_items
-from backend.controllers.saved_items import MAX_IMAGE_BYTES, read_png
-from backend.controllers.schemas import LinkCapture
+from backend.business_logic.uploads import MAX_UPLOAD_BYTES
+from backend.controllers.saved_items import read_png
+from backend.controllers.schemas import LinkCapture, Sha256Hex
+from backend.controllers.uploads import _upload_errors
 from backend.data_access import database
 
 
@@ -18,7 +20,18 @@ class FileEntry(BaseModel):
     kind: Literal["file"]
     client_entry_id: EntryKey
     filename: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
-    expected_bytes: Annotated[int, Field(gt=0, le=MAX_IMAGE_BYTES)]
+    expected_bytes: Annotated[int, Field(gt=0, le=MAX_UPLOAD_BYTES)]
+
+
+class EntryCommit(BaseModel):
+    reservationId: UUID | None = None
+    sha256: Sha256Hex | None = None
+
+    @model_validator(mode="after")
+    def require_exactly_one(self):
+        if (self.reservationId is None) == (self.sha256 is None):
+            raise ValueError("Provide exactly one of reservationId or sha256")
+        return self
 
 
 class NoteEntry(BaseModel):
@@ -71,6 +84,8 @@ def run_capture(operation, *args):
         raise HTTPException(409, str(error)) from error
     except capture.CaptureNotFound as error:
         raise HTTPException(404, str(error)) from error
+    except saved_items.RejectedImageError as error:
+        raise HTTPException(422, str(error)) from error
     except saved_items.StorageError as error:
         raise HTTPException(502, str(error)) from error
 
@@ -93,6 +108,12 @@ def read_batch(batch_id: UUID):
 @router.put("/{batch_id}/entries/{entry_id}/file")
 def upload_file(batch_id: UUID, entry_id: UUID, image: Annotated[list[UploadFile], File(min_length=1, max_length=1)]):
     return run_capture(capture.upload_file, batch_id, entry_id, read_png(image[0]))
+
+
+@router.post("/{batch_id}/entries/{entry_id}/commit")
+def commit_entry(batch_id: UUID, entry_id: UUID, payload: EntryCommit):
+    with _upload_errors():
+        return run_capture(capture.commit_entry, batch_id, entry_id, payload.reservationId, payload.sha256)
 
 
 @router.post("/{batch_id}/entries/{entry_id}/retry-text")

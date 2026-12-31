@@ -63,10 +63,12 @@ function ItemMetadata({ item, suggestions, onSave, onDismissTag, busy, reviewTag
         <input id="item-tags" name="tags" value={tags} onChange={change} disabled={busy} />
         {item.tag_suggestions?.filter(({ tag }) => !splitTags(tags).some(
           (value) => value.toLowerCase() === tag.toLowerCase(),
-        )).map(({ tag, excerpt }) => (
+        )).map(({ tag, excerpt, source_kind: sourceKind }) => (
           <div key={tag} className="tag-suggestion">
             <strong>{tag}</strong>
-            <p className="result-excerpt">{excerpt}</p>
+            <p className="result-excerpt">
+              {sourceKind === "ocr" ? "Image text · " : sourceKind === "vision_caption" ? "AI caption · " : ""}{excerpt}
+            </p>
             <button type="button" className="secondary" disabled={busy || splitTags(tags).length >= 50} onClick={() => {
               setEdits((current) => ({ ...current, tags: [...splitTags(tags), tag].join(", ") }));
             }}>Add suggested tag</button>
@@ -127,6 +129,9 @@ function ScreenshotPage({ image, path, mentions, onProcessed, zoom, match }) {
   return (
     <article className="screenshot-page" id={`item-image-${image.position}`} tabIndex={-1}>
       <h3>{image.original_filename}</h3>
+      {image.access_state === "pending" && <p role="status">Checking image safety…</p>}
+      {image.access_state === "rejected" && <p role="status">This image is unavailable.</p>}
+      {image.access_state !== "pending" && image.access_state !== "rejected" && <>
       <div className="preview item-preview">
         <div className="image-stage" style={{ width: `${zoom}%` }}>
           <img src={`/api${path}`} alt={image.original_filename} loading="lazy" onLoad={(event) => {
@@ -149,6 +154,7 @@ function ScreenshotPage({ image, path, mentions, onProcessed, zoom, match }) {
           {processing ? "Processing…" : "Process image"}
         </button>
       </div>
+      </>}
       {error && <Feedback message={error} error />}
       {result?.length === 0 && <Feedback message="Image processed." />}
       {visibleMentions.length > 0 && (
@@ -182,12 +188,13 @@ export default function Library({ initialItemId = "", returnHref = "/", matchedQ
   const extractedText = useResource(isImage ? `${itemPath}/text` : null);
   const suggestions = useResource(isImage && item.data.metadata_editable ? `${itemPath}/suggestions` : null);
   const enrichmentStatus = item.data?.enrichment_status;
+  const ocrStatus = item.data?.ocr_status ?? enrichmentStatus;
   const reloadExtractedText = extractedText.reload;
   useEffect(() => {
-    if (isImage && ["complete", "unavailable", "failed"].includes(enrichmentStatus)) {
+    if (isImage && ["complete", "unavailable", "failed"].includes(ocrStatus)) {
       reloadExtractedText();
     }
-  }, [isImage, enrichmentStatus, reloadExtractedText]);
+  }, [isImage, ocrStatus, reloadExtractedText]);
 
   async function saveMetadata(changes) {
     if (!Object.keys(changes).length) return true;
@@ -257,7 +264,7 @@ export default function Library({ initialItemId = "", returnHref = "/", matchedQ
           <output aria-label="Image zoom">{zoom}%</output>
           <button className="secondary" type="button" aria-label="Zoom in" onClick={() => setZoom((value) => Math.min(250, value + 25))} disabled={zoom === 250}>+</button>
           <button className="secondary" type="button" onClick={() => setZoom(100)}>Fit</button>
-          <a className="toolbar-link" href={`/api${itemPath}/images/${original.position}`} download={original.original_filename}>Download original</a>
+          {original.access_state === "ready" && <a className="toolbar-link" href={`/api${itemPath}/images/${original.position}`} download={original.original_filename}>Download original</a>}
         </div>}
       </header>
       {item.error && <Feedback message={item.error} error />}
