@@ -1,4 +1,4 @@
-from .database import ITEM_QUERY, connect
+from . import database
 
 
 _SEARCH_JOINS = """
@@ -45,7 +45,7 @@ def list_page(*, query, category, tag, media_type, folder_id, review_tags, sort,
         "review": review_tags, "limit": limit, "after_key": after[0] if after else None,
         "after_id": after[1] if after else None, "inbox": category == "inbox" and not metadata_only,
     }
-    with connect() as connection:
+    with database.connect() as connection:
         return connection.execute(f"""
             WITH page AS MATERIALIZED (
                 SELECT item.id, sort_value.key, {matches}
@@ -71,13 +71,13 @@ def list_page(*, query, category, tag, media_type, folder_id, review_tags, sort,
                 ORDER BY {order_key} {direction}, item.id {direction} LIMIT %(limit)s
             )
             SELECT details.*, page.key, page.ocr_match, page.linked_match
-            FROM page JOIN LATERAL ({ITEM_QUERY} WHERE item.id = page.id) AS details ON true
+            FROM page JOIN LATERAL ({database.ITEM_QUERY} WHERE item.id = page.id) AS details ON true
             ORDER BY page.key {direction}, page.id {direction}
         """, params).fetchall()
 
 
 def facets():
-    with connect() as connection:
+    with database.connect() as connection:
         return connection.execute("""
             SELECT (SELECT count(*) FROM curio.saved_content WHERE trashed_at IS NULL AND category IS NULL) AS inbox_count,
                    ARRAY(SELECT DISTINCT category FROM curio.saved_content WHERE trashed_at IS NULL AND category IS NOT NULL) AS categories,
@@ -86,6 +86,6 @@ def facets():
 
 
 def existing_ids(ids):
-    with connect() as connection:
+    with database.connect() as connection:
         rows = connection.execute("SELECT id FROM curio.saved_content WHERE id = ANY(%s)", (ids,)).fetchall()
     return {row["id"] for row in rows}

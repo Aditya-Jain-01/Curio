@@ -1,11 +1,11 @@
 from contextlib import contextmanager
 
-from .database import connect
+from . import database
 
 
 @contextmanager
 def sources(category, item_ids):
-    with connect() as connection, connection.cursor(name="ask_sources") as cursor:
+    with database.connect() as connection, connection.cursor(name="ask_sources") as cursor:
         cursor.execute("""
             SELECT replace(item.id::text, '-', '') AS saved_item_id, item.note, item.description,
                    item.title, item.url, asset.original_filename

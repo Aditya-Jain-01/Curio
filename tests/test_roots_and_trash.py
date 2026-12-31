@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend.business_logic import folders
 from backend.business_logic.folders import FolderNotFoundError
-from backend.data_access import database, folder_repository, local_storage, media_storage, object_storage
+from backend.data_access import ask_repository, browse_repository, database, folder_repository, local_storage, media_storage, object_storage, retrieval_repository
 from backend.data_access.retrieval_repository import SearchFilters, SearchQueryBuilder
 from backend.main import app
 
@@ -150,6 +150,45 @@ class RootsAndTrashOfflineTest(TestCase):
                 folders.purge_expired_trash()
         mock_delete_blobs.assert_not_called()
 
+    def test_repositories_honor_database_connect_patch(self):
+        class _DummyCursor:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def execute(self, *args, **kwargs):
+                return self
+
+            def fetchall(self):
+                return []
+
+            def fetchone(self):
+                return {}
+
+        class _DummyConn:
+            def execute(self, *args, **kwargs):
+                return _DummyCursor()
+
+            def cursor(self, *args, **kwargs):
+                return _DummyCursor()
+
+        calls = 0
+
+        @contextmanager
+        def _fake_connect():
+            nonlocal calls
+            calls += 1
+            yield _DummyConn()
+
+        with patch.object(database, "connect", side_effect=_fake_connect):
+            self.assertEqual(retrieval_repository.lexical_candidates(SearchFilters(), "q"), [])
+            self.assertEqual(browse_repository.facets(), {})
+            with ask_repository.sources("", None):
+                pass
+        self.assertEqual(calls, 3)
+
 
 class RootsAndTrashIntegrationTest(TestCase):
     @skipUnless(database.is_configured(), "Requires PostgreSQL")
@@ -185,7 +224,7 @@ class RootsAndTrashIntegrationTest(TestCase):
             self.assertEqual(client.get(f"/saved-items/{item_id}").status_code, 404)
             self.assertNotIn(item_id, [row["saved_item_id"] for row in client.get("/saved-items").json()])
             self.assertEqual(
-                client.post("/v2/search", json={"query": "Trash lifecycle evidence"}).json()["results"],
+                client.post("/v2/search", json={"query": "Trash lifecycle evidence"}).json()["hits"],
                 [],
             )
 

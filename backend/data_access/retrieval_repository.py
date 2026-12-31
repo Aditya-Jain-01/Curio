@@ -2,7 +2,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from uuid import UUID
 
-from backend.data_access.database import ITEM_QUERY, connect
+from backend.data_access import database
 
 
 @dataclass(frozen=True)
@@ -132,7 +132,7 @@ _SEGMENT_SELECT = """
 def lexical_candidates(filters: SearchFilters, query_text: str, limit: int = 50) -> list[dict]:
     where_sql, params = SearchQueryBuilder(filters).build_item_where()
     params.update(q=query_text, limit=limit)
-    with connect() as connection:
+    with database.connect() as connection:
         return connection.execute(
             f"""
             {_SEGMENT_SELECT}
@@ -161,7 +161,7 @@ def lexical_candidates(filters: SearchFilters, query_text: str, limit: int = 50)
 def vector_candidates(filters: SearchFilters, vector_literal: str, limit: int = 50) -> list[dict]:
     where_sql, params = SearchQueryBuilder(filters).build_item_where()
     params.update(vec=vector_literal, limit=limit)
-    with connect() as connection:
+    with database.connect() as connection:
         return connection.execute(
             f"""
             {_SEGMENT_SELECT}
@@ -194,7 +194,7 @@ def filter_resources(
         cursor_sql = "AND (item.created_at, item.id) < (%(cursor_ts)s, %(cursor_id)s)"
         params.update(cursor_ts=cursor_ts, cursor_id=cursor_id)
     params["limit"] = limit
-    with connect() as connection:
+    with database.connect() as connection:
         return connection.execute(
             f"""
             WITH page AS MATERIALIZED (
@@ -206,7 +206,7 @@ def filter_resources(
             )
             SELECT details.*, page.created_at
             FROM page
-            JOIN LATERAL ({ITEM_QUERY} WHERE item.id = page.id) AS details ON true
+            JOIN LATERAL ({database.ITEM_QUERY} WHERE item.id = page.id) AS details ON true
             ORDER BY page.created_at DESC, page.id DESC
             """,
             params,
