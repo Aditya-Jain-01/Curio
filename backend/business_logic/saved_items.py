@@ -207,10 +207,12 @@ def _has_pending_tag_suggestions(item: dict) -> bool:
     )
 
 
-def list_extracted_text(saved_item_id: UUID) -> list[dict] | None:
+def list_extracted_text(saved_item_id: UUID, region_id: UUID | None = None) -> list[dict] | None:
     if get_item(saved_item_id) is None:
         return None
-    return database.list_item_ocr_evidence(saved_item_id) if database.is_configured() else []
+    if not database.is_configured():
+        return []
+    return database.list_item_ocr_evidence(saved_item_id, region_id) if region_id else database.list_item_ocr_evidence(saved_item_id)
 
 
 def get_item(saved_item_id: UUID):

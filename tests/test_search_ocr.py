@@ -1,9 +1,9 @@
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
+from unittest import TestCase, skipUnless
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
 
@@ -14,6 +14,33 @@ from test_saved_item_sources import make_png
 
 
 class SearchOCRTest(TestCase):
+    @skipUnless(database.is_configured(), "Requires PostgreSQL")
+    def test_hybrid_result_can_open_an_ocr_region_after_the_reader_limit(self):
+        item_id = uuid4()
+        phrase = f"Late region {item_id.hex}"
+        with database.connect() as connection:
+            database.insert_item(connection, item_id, None, title="Reader fixture", category="Field Notes")
+            asset_id = database.insert_asset(connection, item_id, 0, "source.png", f"{item_id.hex}/source.png", None)
+            rows = [("Filler", (0, index, 30, index + 1)) for index in range(60)]
+            database.record_ocr_evidence(connection, asset_id, rows + [(phrase, (1, 80, 30, 91))])
+
+        def cleanup():
+            with database.connect() as connection:
+                connection.execute("DELETE FROM curio.saved_content WHERE id = %s", (item_id,))
+
+        self.addCleanup(cleanup)
+        client = TestClient(app, client=("192.0.2.75", 1234))
+        response = client.post("/v2/search", json={"query": f'"{phrase}"', "category": "field notes"})
+        self.assertEqual(response.status_code, 200, response.text)
+        hit, = response.json()["hits"]
+        self.assertEqual((hit["itemId"], hit["title"], hit["category"]), (item_id.hex, "Reader fixture", "Field Notes"))
+        region = hit["chunks"][0]["segmentId"]
+        path = f"/saved-items/{item_id}/text"
+        self.assertNotIn(region, {row["id"] for row in client.get(path).json()})
+        self.assertEqual(client.get(path, params={"region": region}).json(), [{
+            "id": region, "raw_text": phrase, "bounding_box": [1, 80, 30, 91], "position": 0,
+        }])
+
     def test_tag_filter_combines_exact_tags_with_ocr_and_other_filters(self):
         wanted_id, other_id, wrong_scope_id = (UUID(int=i).hex for i in range(1, 4))
         items = [

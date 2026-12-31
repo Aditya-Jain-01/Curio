@@ -342,6 +342,10 @@ a { font-weight: 650; color: var(--ink); text-underline-offset: .2em; }
 .search-screen .browse-search input { flex: 1; min-width: 0; background: var(--search-paper); }
 .search-screen .browse-search button { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .search-screen .browse-tools select { min-width: 0; width: fit-content; background: var(--search-tint); color: var(--search-ink); }
+.search-colors { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem; }
+.search-colors .color-swatch { display: grid; place-items: center; min-width: 2rem; min-height: 2rem; padding: .25rem; }
+.color-swatch span { width: 1rem; height: 1rem; border-radius: 50%; border: 1px solid var(--line); }
+.search-colors [aria-pressed="true"] { outline: 2px solid var(--search-ink); outline-offset: -2px; }
 .search-count { margin: 0 0 .5rem; color: var(--search-ink); font-weight: 650; }
 .artifact-list[data-layout="results"] { gap: 0; border-radius: .75rem; overflow: clip; border: 1px solid var(--line); }
 .artifact-list[data-layout="results"]:empty { border: 0; }

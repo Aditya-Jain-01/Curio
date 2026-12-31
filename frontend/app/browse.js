@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "react";
 import InboxBatch from "./inbox-batch";
 import { FolderNavigation } from "./folders";
 import { mediaLabels, useResource } from "./library";
-import { searchResultId } from "./search-location.mjs";
+import { useBrowsePages } from "./browse-pages";
+import { browseLocation, highlightExcerpt, hybridFilters, locationParams, searchResultId } from "./search-location.mjs";
 
 export function sourceTitle(item) {
   return item.title || item.original_filename || item.note || item.url || "Untitled item";
@@ -20,7 +21,7 @@ function ItemPreview({ item, search }) {
     return (
       <span className={search ? "search-thumbnail" : "artifact-image"} aria-hidden="true">
         <img
-          src={`/api/saved-items/${encodeURIComponent(item.saved_item_id)}/images/${position}?tier=sm`}
+          src={`/api${item.thumbnail || `/saved-items/${encodeURIComponent(item.saved_item_id)}/images/${position}?tier=sm`}`}
           width={sized ? item.image_width : undefined}
           height={sized ? item.image_height : undefined}
           alt="" loading="lazy" onError={() => setFailed(true)}
@@ -35,6 +36,8 @@ function ItemPreview({ item, search }) {
 }
 
 function excerpt(item, query) {
+  if (item.searchMatch) return { ...highlightExcerpt(item.searchMatch.text, query), label: item.searchMatch.label };
+  query = query.trim().replace(/^"([^"]+)"$/, "$1");
   if (!query) return null;
   const fields = [
     ["Extracted text (OCR)", item.ocr_match?.raw_text],
@@ -53,16 +56,18 @@ function excerpt(item, query) {
 }
 
 const one = (value) => typeof value === "string" ? value : "";
-const checkingImages = (page) => page.items.some((item) => item.image_access === "pending");
+const colors = { Black: "212121", White: "f5f5f5", Gray: "808080", Red: "d43333", Orange: "ed831d", Yellow: "e5c726", Green: "399a4f", Blue: "306ac5", Purple: "7e52b2", Pink: "d56a98" };
+
+function rememberResult(event) {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  window.history.replaceState(window.history.state, "", `#${event.currentTarget.id}`);
+}
 
 export default function Browse({ filters = {}, search = false, collections = false, home = false }) {
   const router = useRouter();
-  const q = one(filters.q);
+  const { q, kind, tag, folder, color, cursors } = browseLocation(filters);
   const category = one(filters.category);
-  const tag = one(filters.tag);
-  const folder = one(filters.folder);
   const batch = category === "inbox" && /^[0-9a-f-]{36}$/i.test(one(filters.batch)) ? filters.batch : "";
-  const kind = one(filters.kind);
   const view = ["list", "masonry"].includes(filters.view) ? filters.view : "grid";
   const sort = ["oldest", "title"].includes(filters.sort) ? filters.sort : "newest";
   const path = search ? "/search" : collections ? "/collections" : home ? "/" : "/library";
@@ -71,36 +76,34 @@ export default function Browse({ filters = {}, search = false, collections = fal
   const folders = useResource(isLibrary || search ? "/folders" : null);
   const facets = useResource("/saved-items/facets");
   const after = one(filters.after);
-  const searchParams = new URLSearchParams();
-  for (const [key, value] of Object.entries({q, category, kind, tag, folder, review, sort, after})) {
-    if (value) searchParams.set(key, value);
-  }
-  const source = useResource(`/saved-items/page?${searchParams}`, checkingImages);
+  const legacy = locationParams({ q: q.trim().replace(/^"([^"]+)"$/, "$1").slice(0, 500), category, kind, tag, folder, review, sort, after }).toString();
+  const mode = after || (!search && (q || sort !== "newest" || review)) ? "legacy" : search && q.trim() ? "search" : "filter";
+  const source = useBrowsePages({ mode, query: q, filters: hybridFilters({ kind, tag, folder, category, color }), legacy }, cursors);
   const searchInput = useRef(null);
   const restoredHash = useRef("");
   const pendingFilters = useRef(null);
   useEffect(() => {
     const pending = pendingFilters.current;
     if (pending && (pending.q !== q ||
-      (pending.kind === kind && pending.category === category && pending.tag === tag && pending.folder === folder))) {
+      (pending.kind === kind && pending.category === category && pending.tag === tag && pending.folder === folder && pending.color === color))) {
       pendingFilters.current = null;
     }
-  }, [q, category, kind, tag, folder]);
+  }, [q, category, kind, tag, folder, color]);
   useEffect(() => {
     const hash = window.location.hash;
-    if (!search || (!source.data && !source.error) || !hash.startsWith("#result-") || hash === restoredHash.current) return;
+    if (source.loading || (!source.data && !source.error) || !hash.startsWith("#result-") || hash === restoredHash.current) return;
     restoredHash.current = hash;
     const result = document.getElementById(hash.slice(1));
     (result || searchInput.current)?.focus({ preventScroll: true });
     result?.scrollIntoView({ block: "nearest" });
-  }, [search, source.data, source.error]);
+  }, [source.loading, source.data, source.error]);
   const categories = facets.data?.categories ?? [];
   const tags = new Map((facets.data?.tags ?? []).map((label) => [label.toLowerCase(), label]));
   if (tag && !tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
   const entries = source.data?.items ?? [];
 
   function href(nextPath, overrides = {}) {
-    const params = new URLSearchParams(Object.entries({ q, category, kind, tag, folder, review, view: view === "grid" ? "" : view, sort: sort === "newest" ? "" : sort, ...overrides }).filter(([, value]) => value));
+    const params = locationParams({ q, category, kind, tag, folder, color, review, view: view === "grid" ? "" : view, sort: sort === "newest" ? "" : sort, ...overrides });
     if (batch && params.get("category") === "inbox") params.set("batch", batch);
     return params.size ? `${nextPath}?${params}` : nextPath;
   }
@@ -110,7 +113,7 @@ export default function Browse({ filters = {}, search = false, collections = fal
       router.push(href(path, { [name]: value }));
       return;
     }
-    const previous = pendingFilters.current?.q === q ? pendingFilters.current : { q, kind, category, tag, folder };
+    const previous = pendingFilters.current?.q === q ? pendingFilters.current : { q, kind, category, tag, folder, color };
     const next = { ...previous, [name]: value };
     pendingFilters.current = next;
     router.push(href(path, next));
@@ -120,7 +123,7 @@ export default function Browse({ filters = {}, search = false, collections = fal
   const title = review ? "Tag review" : search ? "Search" : collections ? "Collections" : folder ? selectedFolder?.name || "Folder" :
     category === "inbox" ? "Inbox" : category || (home ? "Home" : "Library");
   const origin = search ? "search" : collections ? "collections" : home ? "home" : "library";
-  const itemLink = (item, extras) => href(`/items/${encodeURIComponent(item.saved_item_id)}`, { from: origin, after, ...extras });
+  const itemLink = (item, extras) => href(`/items/${encodeURIComponent(item.saved_item_id)}`, { from: origin, after, cursor: cursors, ...extras });
 
   return (
     <section className={`browse-shell${search ? " search-screen" : ""}`}>
@@ -137,11 +140,12 @@ export default function Browse({ filters = {}, search = false, collections = fal
           </nav>
         )}
         <form className="browse-search" key={q} action="/search">
-          <input ref={search ? searchInput : undefined} autoFocus={search && !q} type="search" name="q" defaultValue={q} aria-label="Search library" placeholder={search ? "Search saved items and their text" : "Search library, notes, tags…"} />
+          <input ref={searchInput} autoFocus={search && !q} type="search" name="q" maxLength={1000} defaultValue={q} aria-label="Search library" placeholder={search ? "Search saved items and their text" : "Search library, notes, tags…"} />
           {category && <input type="hidden" name="category" value={category} />}
           {kind && <input type="hidden" name="kind" value={kind} />}
           {tag && <input type="hidden" name="tag" value={tag} />}
           {folder && <input type="hidden" name="folder" value={folder} />}
+          {color && <input type="hidden" name="color" value={color} />}
           <button type="submit" className="secondary">Search</button>
         </form>
         {!search && <nav className="view-tabs" aria-label="Library layout">{["grid", "list", "masonry"].map((value) => (
@@ -174,6 +178,15 @@ export default function Browse({ filters = {}, search = false, collections = fal
             {folders.data?.map((entry) => <option value={entry.id} key={entry.id}>{entry.name}</option>)}
           </select>
         )}
+        {search && <div className="search-colors" role="group" aria-label="Dominant color">
+          <button type="button" className="secondary" aria-pressed={!color} onClick={() => changeFilter("color", "")}>Any color</button>
+          {Object.entries(colors).map(([name, value]) => (
+            <button key={value} type="button" className="secondary color-swatch" aria-label={name}
+              title={name} aria-pressed={color === value} onClick={() => changeFilter("color", value)}>
+              <span aria-hidden="true" style={{ backgroundColor: `#${value}` }} />
+            </button>
+          ))}
+        </div>}
       </div>
       {review && <div className="actions">
         <button className="secondary" type="button" onClick={source.reload}>Refresh suggestions</button>
@@ -181,37 +194,43 @@ export default function Browse({ filters = {}, search = false, collections = fal
       </div>}
       {source.error && <p role="alert" className="panel feedback">{source.error} <button className="secondary" onClick={source.reload}>Retry</button></p>}
       {!source.data && !source.error && <p role="status">Loading saved items…</p>}
-      {search && source.data && <p className="search-count" role="status">{q || kind || category || tag || folder
-        ? `${entries.length} ${entries.length === 1 ? "result" : "results"}${after || source.data.next_cursor ? " on this page" : ""}`
+      {search && source.data && <p className="search-count" role="status">{q || kind || category || tag || folder || color
+        ? `${entries.length} ${entries.length === 1 ? "result" : "results"}${source.data.next_cursor ? " loaded" : ""}`
         : "Recent items"}</p>}
-      {source.data && !entries.length && <p className="panel">{search && q ? "No results match your search. Try a different term or clear a filter." : q || kind || category || tag ? "No items match these filters." : review ? "No tag suggestions to review." : folder ? "Add a saved item to this folder from its details." : "Capture a file, link, or note to start your library."}</p>}
+      {source.data && !entries.length && <p className="panel">{search && q ? "No results match your search. Try a different term or clear a filter." : q || kind || category || tag || color ? "No items match these filters." : review ? "No tag suggestions to review." : folder ? "Add a saved item to this folder from its details." : "Capture a file, link, or note to start your library."}</p>}
       <ul className="artifact-list" data-layout={search ? "results" : view}>
         {entries.map((item) => {
           const match = search ? excerpt(item, q) : null;
+          const region = item.searchMatch?.region ?? item.ocr_match?.id;
+          const hasBox = item.searchMatch?.hasBox ?? Boolean(item.ocr_match?.bounding_box);
+          const target = region ? { match: "ocr", region } : item.searchMatch?.note ? { match: "note" } : {};
           const status = ["pending", "processing"].includes(item.enrichment_status) ? "Processing" : item.enrichment_status === "failed" ? "Failed" : "Ready";
           return (
             <li key={item.saved_item_id} className="artifact-card">
-              <Link id={search ? searchResultId(item.saved_item_id) : undefined} className="artifact-link" href={itemLink(item, item.ocr_match ? { match: "ocr", region: item.ocr_match.id } : match ? { match: "text" } : {})}>
+              <Link id={searchResultId(item.saved_item_id)} onClick={rememberResult} className="artifact-link" href={itemLink(item, target)}>
                 <ItemPreview key={item.ocr_match?.position ?? 0} item={item} search={search} />
                 <span className="artifact-info">
                   <strong>{sourceTitle(item)}</strong>
-                  {match && <span className="result-excerpt">{match.start}<mark>{match.match}</mark>{match.end}</span>}
+                  {match && <span className="result-excerpt">{match.start}{match.match && <mark>{match.match}</mark>}{match.end}</span>}
                   <span className="artifact-meta">
                     <span>{mediaLabels[item.media_type] ?? item.kind}{item.category ? ` · ${item.category}` : ""}</span>
-                    {search && match ? <span>Match in {match.label.toLowerCase()}</span> : <span className="status-chip" data-status={status}>{status}</span>}
+                    {search && match ? <span className="status-chip">{match.label}</span> : <span className="status-chip" data-status={status}>{status}</span>}
                   </span>
                 </span>
               </Link>
-              {search && item.ocr_match?.bounding_box && (
-                <Link id={searchResultId(item.saved_item_id, "region")} className="open-match" href={itemLink(item, { match: "ocr", region: item.ocr_match.id, via: "region" })}>Open matched region</Link>
+              {search && hasBox && region && (
+                <Link id={searchResultId(item.saved_item_id, "region")} onClick={rememberResult} className="open-match" href={itemLink(item, { ...target, via: "region" })}>Open matched region</Link>
               )}
             </li>
           );
         })}
       </ul>
-      {(after || source.data?.next_cursor) && <nav className="actions" aria-label="Result pages">
+      {(after || (source.data?.next_cursor && !cursors.includes(source.data.next_cursor))) && <nav className="actions" aria-label="Result pages">
         {after && <Link href={href(path)}>First page</Link>}
-        {source.data?.next_cursor && <Link href={href(path, { after: source.data.next_cursor })}>Next page</Link>}
+        {source.data?.next_cursor && !cursors.includes(source.data.next_cursor) && <button type="button" className="secondary" disabled={source.loading}
+          onClick={() => router.replace(href(path, { after, cursor: [...cursors, source.data.next_cursor] }), { scroll: false })}>
+          {source.loading ? "Loading more…" : "Load more"}
+        </button>}
       </nav>}
     </section>
   );

@@ -45,6 +45,7 @@ class SearchQueryBuilderTest(TestCase):
             color=(220, 40, 50),
             color_distance=45.0,
             quoted_phrases=("steep valley",),
+            category="Field Notes",
         )
         where_sql, params = SearchQueryBuilder(filters).build_item_where()
 
@@ -58,6 +59,7 @@ class SearchQueryBuilderTest(TestCase):
         self.assertEqual((params["color_r"], params["color_g"], params["color_b"]), (220.0, 40.0, 50.0))
         self.assertEqual(params["color_distance"], 45.0)
         self.assertEqual(params["phrase_0"], "steep valley")
+        self.assertEqual(params["category"], "Field Notes")
         self.assertIn("sqrt(", where_sql)
         self.assertIn("phrase_0", where_sql)
 

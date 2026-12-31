@@ -64,6 +64,8 @@ def _build_filters(params: dict, extra_phrases: Sequence[str] = ()) -> SearchFil
         color=color_tuple,
         color_distance=float(params.get("colorDistance", 60.0)),
         quoted_phrases=phrases,
+        category=params.get("category") or "",
+        item_ids=tuple(params.get("_item_ids") or ()),
     )
 
 
@@ -93,6 +95,9 @@ def reciprocal_rank_fusion(ranked_lists: Sequence[Sequence[dict]], k: int = RRF_
                 entry = {
                     "item_id": item_id,
                     "kind": row["kind"],
+                    "title": row.get("title"),
+                    "media_type": row.get("media_type"),
+                    "category": row.get("category"),
                     "created_at": row["created_at"],
                     "asset_position": row.get("asset_position", 0),
                     "thumbnails": row.get("thumbnails"),
@@ -122,13 +127,16 @@ def _format_hit(entry: dict, score: float) -> dict:
     )
     top_chunk = ordered_chunks[0]
     item_id = entry["item_id"]
-    position = entry.get("asset_position", 0)
+    position = top_chunk.get("asset_position", entry.get("asset_position", 0))
     return {
         "itemId": item_id,
         "kind": entry["kind"],
+        "title": entry.get("title"),
+        "mediaType": entry.get("media_type"),
+        "category": entry.get("category"),
         "score": round(float(score), 6),
         "matchReason": top_chunk["source_kind"],
-        "thumbnails": _thumbnails_for(item_id, position, entry.get("thumbnails"), entry["kind"]),
+        "thumbnails": _thumbnails_for(item_id, position, top_chunk.get("thumbnails", entry.get("thumbnails")), entry["kind"]),
         "chunks": [
             {
                 "segmentId": str(chunk["segment_id"]),

@@ -171,7 +171,7 @@ function ScreenshotPage({ image, path, mentions, onProcessed, zoom, match }) {
   );
 }
 
-export default function Library({ initialItemId = "", returnHref = "/", matchedQuery = "", matchedRegion = "", reviewTags = false }) {
+export default function Library({ initialItemId = "", returnHref = "/", matchedQuery = "", matchedRegion = "", matchedNote = false, reviewTags = false }) {
   const itemId = initialItemId;
   const [tab, setTab] = useState(matchedQuery || matchedRegion ? "Extracted text" : "Details");
   const [citedRegion, setCitedRegion] = useState("");
@@ -235,7 +235,15 @@ export default function Library({ initialItemId = "", returnHref = "/", matchedQ
   const data = item.data;
   const fromSearch = returnHref.startsWith("/search");
   const activeRegion = citedRegion || matchedRegion;
-  const region = activeRegion ? extractedText.data?.find((entry) => entry.id === activeRegion) : null;
+  const listedRegion = activeRegion ? extractedText.data?.find((entry) => entry.id === activeRegion) : null;
+  const targetPath = isImage && activeRegion && extractedText.data && !listedRegion
+    ? `${itemPath}/text?region=${encodeURIComponent(activeRegion)}` : null;
+  const target = useResource(targetPath);
+  const region = listedRegion ?? target.data?.[0];
+  const visibleRegions = region && !listedRegion ? [...(extractedText.data ?? []), region] : extractedText.data;
+  useEffect(() => {
+    if (matchedNote && data?.note) document.getElementById("item-original-note")?.focus();
+  }, [matchedNote, data?.note]);
   const original = data?.images[0];
   const title = data?.title || data?.original_filename || "Saved item";
   const related = (items.data ?? []).filter((candidate) => (
@@ -318,9 +326,9 @@ export default function Library({ initialItemId = "", returnHref = "/", matchedQ
             {copyStatus && <Feedback message={copyStatus} />}
             {!extractedText.data?.length && data.description && <p className="result-excerpt">{data.description}</p>}
             {extractedText.data?.length === 0 && !data.description && <p>Process the image to look for supported text.</p>}
-            {matchedRegion && extractedText.data && !region && <p>The matching region is no longer available.</p>}
+            {matchedRegion && (target.data?.length === 0 || target.error) && <p>The matching region is no longer available.</p>}
             {!isImage && !data.description && <p>No extracted text is available for this source.</p>}
-            <ul className="mentions">{extractedText.data?.map((entry) => (
+            <ul className="mentions">{visibleRegions?.map((entry) => (
               <li key={entry.id} aria-current={entry.id === activeRegion ? "true" : undefined}>{entry.raw_text}</li>
             ))}</ul>
           </>}

@@ -210,8 +210,8 @@ def get_saved_item_extractions(saved_item_id: UUID):
 
 
 @router.get("/saved-items/{saved_item_id}/text", response_model=list[ExtractedTextResponse])
-def get_saved_item_text(saved_item_id: UUID):
-    regions = saved_items.list_extracted_text(saved_item_id)
+def get_saved_item_text(saved_item_id: UUID, region: UUID | None = None):
+    regions = saved_items.list_extracted_text(saved_item_id, region) if region else saved_items.list_extracted_text(saved_item_id)
     if regions is None:
         raise HTTPException(status_code=404, detail="Saved item not found")
     return regions
