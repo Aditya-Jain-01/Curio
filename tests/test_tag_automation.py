@@ -52,10 +52,14 @@ class TagAutomationTest(unittest.TestCase):
             patch.object(enrichment.enrichment_repository, "tag_vocabulary", return_value=["Coastal Birds"]),
             patch.object(enrichment.automation_repository, "get_rule", return_value=None),
             patch.object(enrichment.database, "get_item", return_value=note),
-            patch.object(enrichment.enrichment_repository, "finish") as finish,
+            patch.object(enrichment.database, "is_configured", return_value=True),
+            patch.object(enrichment.database, "connect") as connect,
+            patch.object(enrichment.enrichment_repository, "enqueue_embed_stage") as enqueue,
+            patch.object(enrichment.enrichment_repository, "finish", return_value=True) as finish,
         ):
             self.assertTrue(enrichment.process_next())
         self.assertEqual(note["tags"], [])
         self.assertEqual(finish.call_args.kwargs["tag_suggestions"], [
             {"tag": "Coastal Birds", "excerpt": note["note"]},
         ])
+        enqueue.assert_called_once_with(connect.return_value.__enter__.return_value, job["saved_content_id"])
