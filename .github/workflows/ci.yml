@@ -8,14 +8,17 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  checks:
-    name: PostgreSQL tests and web build
+  backend:
+    name: Backend migrations, tests, and retrieval eval
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     env:
       DATABASE_URL: postgresql://curio:curio@127.0.0.1:5432/curio_ci
-      NEXT_TELEMETRY_DISABLED: "1"
     services:
       postgres:
         image: pgvector/pgvector:pg16
@@ -51,6 +54,22 @@ jobs:
 
       - name: Run Python integration tests
         run: uv run --no-sync python -m unittest discover -s tests -v
+
+      - name: Run retrieval benchmark gate
+        run: uv run --no-sync python tests/eval_retrieval.py
+
+  frontend:
+    name: Frontend tests and build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      NEXT_TELEMETRY_DISABLED: "1"
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
