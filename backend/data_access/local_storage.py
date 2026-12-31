@@ -1,7 +1,11 @@
 import json
+from contextlib import asynccontextmanager
+from hashlib import file_digest, sha256
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import NamedTemporaryFile, SpooledTemporaryFile, TemporaryDirectory
 from uuid import UUID
+
+from anyio import to_thread
 
 from backend.config import UPLOADS_PATH
 
@@ -52,3 +56,78 @@ def get_image_path(storage_key: str) -> Path | None:
 
 def read_image(path: Path) -> bytes:
     return path.read_bytes()
+
+
+@asynccontextmanager
+async def buffer_reserved_upload(chunks, expected_bytes: int):
+    remaining = expected_bytes
+    with SpooledTemporaryFile(max_size=1024 * 1024, mode="w+b") as body:
+        async for chunk in chunks:
+            remaining -= len(chunk)
+            if remaining < 0:
+                raise BufferError("Upload exceeds the reserved size")
+            await to_thread.run_sync(body.write, chunk)
+        if remaining:
+            raise ValueError("Upload size differs from the reservation")
+        await to_thread.run_sync(body.seek, 0)
+        yield body
+
+
+def store_reserved_upload(storage_key: str, source, expected_bytes: int, expected_sha256: str | None) -> str:
+    """Write a complete upload under the caller's reservation lock."""
+    root = UPLOADS_PATH.resolve()
+    target = (root / storage_key).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError("Invalid storage key")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=target.parent) as staging:
+        pending = Path(staging) / target.name
+        total = 0
+        digest = sha256()
+        with pending.open("wb") as output:
+            while chunk := source.read(min(1024 * 1024, expected_bytes - total + 1)):
+                total += len(chunk)
+                if total > expected_bytes:
+                    raise ValueError("Upload size differs from the reservation")
+                digest.update(chunk)
+                output.write(chunk)
+        if total != expected_bytes:
+            raise ValueError("Upload size differs from the reservation")
+        uploaded_hash = digest.hexdigest()
+        if expected_sha256 and uploaded_hash != expected_sha256:
+            raise ValueError("Upload SHA-256 differs from the reservation")
+        if target.is_file():
+            with target.open("rb") as existing:
+                if file_digest(existing, "sha256").hexdigest() != uploaded_hash:
+                    raise ValueError("This reservation already contains different bytes")
+        else:
+            pending.replace(target)
+        return uploaded_hash
+
+
+def open_image(path: Path):
+    return path.open("rb")
+
+
+def _object_path(key: str) -> Path:
+    root = UPLOADS_PATH.resolve()
+    target = (root / key).resolve()
+    if not target.is_relative_to(root) or target == root:
+        raise ValueError("Invalid storage key")
+    return target
+
+
+def write_object(key: str, data: bytes) -> None:
+    target = _object_path(key)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=target.parent, delete=False) as pending:
+        staging = Path(pending.name)
+    try:
+        staging.write_bytes(data)
+        staging.replace(target)
+    finally:
+        staging.unlink(missing_ok=True)
+
+
+def delete_object(key: str) -> None:
+    _object_path(key).unlink(missing_ok=True)

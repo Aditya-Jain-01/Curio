@@ -1,30 +1,53 @@
 import os
+from argparse import ArgumentParser
 from pathlib import Path
+from threading import Condition, Lock
+from time import monotonic, sleep
 from urllib.parse import urlsplit
 from uuid import UUID, uuid4
 
 import psycopg
-from psycopg.rows import dict_row
+from psycopg.pq import TransactionStatus
+from psycopg.rows import dict_row, tuple_row
+
+from backend.media_types import detect_media_type
 
 
 ITEM_QUERY = """
     SELECT replace(item.id::text, '-', '') AS saved_item_id,
-           asset.original_filename, item.note, item.title, item.description, item.category,
-           item.kind, item.url, item.tags,
-           job.status AS enrichment_status,
+           asset.original_filename, asset.width AS image_width, asset.height AS image_height,
+           first_image.state AS image_access, item.note, item.title, item.description, item.category,
+           item.kind, item.url, item.tags, item.link_media_type,
+           CASE ocr_stage.status
+               WHEN 'completed' THEN 'complete'
+               WHEN 'cleaned' THEN 'failed'
+               ELSE ocr_stage.status
+           END AS ocr_status,
+           CASE WHEN safety.status IN ('failed', 'cleaned') THEN 'failed'
+                WHEN tags.status IN ('pending', 'processing') THEN tags.status
+                WHEN tags.status IN ('failed', 'cleaned') OR ocr_stage.status = 'failed' THEN 'failed'
+                ELSE job.status END AS enrichment_status,
            COALESCE(job.tag_suggestions, '[]'::jsonb) AS tag_suggestions,
            true AS metadata_editable,
            COALESCE((SELECT jsonb_agg(jsonb_build_object(
                'position', image.position,
                'original_filename', image.original_filename,
                'storage_key', image.storage_key,
-               'object_bucket', image.object_bucket
+               'object_bucket', image.object_bucket,
+               'access_state', access.state,
+               'width', image.width,
+               'height', image.height
            ) ORDER BY image.position)
-            FROM curio.media_asset AS image WHERE image.saved_content_id = item.id), '[]'::jsonb) AS images
+            FROM curio.media_asset AS image JOIN curio.asset_access AS access ON access.id = image.id
+            WHERE image.saved_content_id = item.id), '[]'::jsonb) AS images
     FROM curio.saved_content AS item
     LEFT JOIN curio.media_asset AS asset
       ON asset.saved_content_id = item.id AND asset.position = 0
+    LEFT JOIN curio.asset_access AS first_image ON first_image.id = asset.id
     LEFT JOIN curio.enrichment_job AS job ON job.saved_content_id = item.id
+    LEFT JOIN curio.processing_stage AS ocr_stage ON ocr_stage.saved_content_id = item.id AND ocr_stage.stage = 'ocr'
+    LEFT JOIN curio.processing_stage AS safety ON safety.saved_content_id = item.id AND safety.stage = 'safety_scan'
+    LEFT JOIN curio.processing_stage AS tags ON tags.saved_content_id = item.id AND tags.stage = 'tags'
 """
 
 
@@ -32,8 +55,143 @@ def is_configured() -> bool:
     return bool(os.environ.get("DATABASE_URL"))
 
 
+class _PooledConnection:
+    def __init__(self, pool, connection):
+        self._pool = pool
+        self._connection = connection
+        self._released = False
+
+    def __getattr__(self, name):
+        if self._released:
+            raise psycopg.OperationalError("Connection has been released")
+        return getattr(self._connection, name)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, traceback):
+        try:
+            if exc_type is None:
+                self.commit()
+        finally:
+            self.close()
+
+    def close(self):
+        if not self._released:
+            self._released = True
+            self._pool.release(self._connection)
+
+
+class _ConnectionPool:
+    def __init__(self, url, max_size=8, timeout=10):
+        self.url = url
+        self._max_size = max_size
+        self._timeout = timeout
+        self._condition = Condition()
+        self._idle = []
+        self._size = 0
+        self._closed = False
+
+    def acquire(self):
+        deadline = monotonic() + self._timeout
+        with self._condition:
+            while not self._closed:
+                if self._idle:
+                    return _PooledConnection(self, self._idle.pop())
+                if self._size < self._max_size:
+                    self._size += 1
+                    break
+                remaining = deadline - monotonic()
+                if remaining <= 0:
+                    raise psycopg.OperationalError("Database connection pool timed out")
+                self._condition.wait(remaining)
+            else:
+                raise psycopg.OperationalError("Database connection pool is closed")
+
+        try:
+            connection = psycopg.connect(
+                self.url, connect_timeout=10, row_factory=dict_row, prepare_threshold=None,
+            )
+        except BaseException:
+            with self._condition:
+                self._size -= 1
+                self._condition.notify()
+            raise
+        with self._condition:
+            if not self._closed:
+                return _PooledConnection(self, connection)
+        self._discard(connection)
+        raise psycopg.OperationalError("Database connection pool is closed")
+
+    def release(self, connection):
+        try:
+            if connection.info.transaction_status in (TransactionStatus.INTRANS, TransactionStatus.INERROR):
+                connection.rollback()
+            reusable = connection.info.transaction_status == TransactionStatus.IDLE
+        except psycopg.Error:
+            reusable = False
+        with self._condition:
+            if reusable and not self._closed:
+                self._idle.append(connection)
+                self._condition.notify()
+                return
+        self._discard(connection)
+
+    def _discard(self, connection):
+        try:
+            connection.close()
+        finally:
+            with self._condition:
+                self._size -= 1
+                self._condition.notify()
+
+    def close(self):
+        with self._condition:
+            self._closed = True
+            idle, self._idle = self._idle, []
+            self._condition.notify_all()
+        for connection in idle:
+            self._discard(connection)
+
+
+_pool = None
+_pool_lock = Lock()
+
+
+def init_pool():
+    global _pool
+    url = os.environ.get("DATABASE_URL")
+    with _pool_lock:
+        if url and _pool is None:
+            _pool = _ConnectionPool(url)
+
+
+def close_pool():
+    global _pool
+    with _pool_lock:
+        pool, _pool = _pool, None
+    if pool is not None:
+        pool.close()
+
+
 def connect():
-    return psycopg.connect(os.environ["DATABASE_URL"], connect_timeout=10, row_factory=dict_row)
+    url = os.environ["DATABASE_URL"]
+    with _pool_lock:
+        pool = _pool
+    if pool is not None and pool.url == url:
+        return pool.acquire()
+    return psycopg.connect(url, connect_timeout=10, row_factory=dict_row)
+
+
+def ping() -> bool:
+    if not is_configured():
+        return False
+    try:
+        with connect() as connection:
+            connection.execute("SELECT 1")
+    except psycopg.Error:
+        return False
+    return True
 
 
 def insert_item(connection, item_id: UUID, note: str | None, *,
@@ -42,11 +200,12 @@ def insert_item(connection, item_id: UUID, note: str | None, *,
     connection.execute(
         """
         INSERT INTO curio.saved_content
-            (id, note, kind, url, title, description, category, tags,
+            (id, note, kind, url, title, description, category, tags, link_media_type,
              title_user_owned, description_user_owned, category_user_owned)
-        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
         """,
         (item_id, note, kind, url, title or fallback_title, description, category, tags or [],
+         detect_media_type(kind, url) if kind == "link" else None,
          title is not None, description is not None, category is not None),
     )
     connection.execute(
@@ -120,15 +279,31 @@ def list_extractions(item_id: UUID):
 def get_asset_for_ocr(item_id: UUID, position: int):
     with connect() as connection:
         return connection.execute(
-            "SELECT id, ocr_processed_at FROM curio.media_asset WHERE saved_content_id = %s AND position = %s",
+            """
+            SELECT asset.id, asset.ocr_processed_at
+            FROM curio.media_asset AS asset
+            JOIN curio.asset_access AS access ON access.id = asset.id
+            WHERE asset.saved_content_id = %s AND asset.position = %s AND access.state = 'ready'
+            """,
             (item_id, position),
         ).fetchone()
+
+
+def get_original_asset(item_id: UUID, position: int):
+    with connect() as connection:
+        return connection.execute("""
+            SELECT asset.storage_key, asset.object_bucket, asset.mime_type, asset.thumbnails, access.state AS access_state
+            FROM curio.saved_content AS item
+            LEFT JOIN curio.media_asset AS asset ON asset.saved_content_id = item.id AND asset.position = %s
+            LEFT JOIN curio.asset_access AS access ON access.id = asset.id
+            WHERE item.id = %s
+        """, (position, item_id)).fetchone()
 
 
 def list_asset_evidence(asset_id: UUID):
     with connect() as connection:
         return connection.execute(
-            "SELECT id, raw_text FROM curio.evidence_segment WHERE media_asset_id = %s ORDER BY id",
+            "SELECT id, raw_text FROM curio.evidence_segment WHERE media_asset_id = %s AND source_kind = 'ocr' ORDER BY id",
             (asset_id,),
         ).fetchall()
 
@@ -162,25 +337,29 @@ def link_author_mention(asset_id: UUID, evidence_id: UUID, author: str) -> bool:
 
 def store_ocr_evidence(asset_id: UUID, regions: list[tuple[str, tuple[int, int, int, int]]]) -> bool:
     with connect() as connection:
-        pending_asset = connection.execute(
-            """
-            UPDATE curio.media_asset SET ocr_processed_at = now()
-            WHERE id = %s AND ocr_processed_at IS NULL
-            RETURNING id
-            """,
-            (asset_id,),
-        ).fetchone()
-        if pending_asset is None:
-            return False
+        return record_ocr_evidence(connection, asset_id, regions)
 
-        with connection.cursor() as cursor:
-            cursor.executemany(
-                """
-                INSERT INTO curio.evidence_segment (id, media_asset_id, raw_text, bounding_box)
-                VALUES (%s, %s, %s, %s)
-                """,
-                [(uuid4(), asset_id, text, list(box)) for text, box in regions],
-            )
+
+def record_ocr_evidence(connection, asset_id: UUID, regions: list[tuple[str, tuple[int, int, int, int]]]) -> bool:
+    pending_asset = connection.execute(
+        """
+        UPDATE curio.media_asset SET ocr_processed_at = now()
+        WHERE id = %s AND ocr_processed_at IS NULL AND NOT infected
+        RETURNING id
+        """,
+        (asset_id,),
+    ).fetchone()
+    if pending_asset is None:
+        return False
+
+    with connection.cursor() as cursor:
+        cursor.executemany(
+            """
+            INSERT INTO curio.evidence_segment (id, media_asset_id, raw_text, bounding_box, source_kind)
+            VALUES (%s, %s, %s, %s, 'ocr')
+            """,
+            [(uuid4(), asset_id, text, list(box)) for text, box in regions],
+        )
     return True
 
 
@@ -203,13 +382,16 @@ def get_item(item_id: UUID):
         return connection.execute(ITEM_QUERY + " WHERE item.id = %s", (item_id,)).fetchone()
 
 
-def get_item_id_by_hash(image_hash: str) -> UUID | None:
+def get_duplicate_asset(connection, image_hash: str):
+    return connection.execute("""
+        SELECT asset.saved_content_id, access.state AS access_state FROM curio.media_asset AS asset
+        JOIN curio.asset_access AS access ON access.id = asset.id WHERE asset.sha256 = %s
+    """, (image_hash,)).fetchone()
+
+
+def find_duplicate_asset(image_hash: str):
     with connect() as connection:
-        row = connection.execute(
-            "SELECT saved_content_id FROM curio.media_asset WHERE sha256 = %s",
-            (image_hash,),
-        ).fetchone()
-    return row["saved_content_id"] if row else None
+        return get_duplicate_asset(connection, image_hash)
 
 
 def update_item_metadata(item_id: UUID, changes: dict) -> bool:
@@ -253,6 +435,7 @@ def list_item_ocr_evidence(item_id: UUID) -> list[dict]:
             FROM curio.media_asset AS asset
             JOIN curio.evidence_segment AS evidence ON evidence.media_asset_id = asset.id
             WHERE asset.saved_content_id = %s AND asset.ocr_processed_at IS NOT NULL
+              AND evidence.source_kind = 'ocr' AND NOT asset.infected
             ORDER BY asset.position, evidence.bounding_box[2], evidence.bounding_box[1], evidence.id
             LIMIT 60
             """,
@@ -271,6 +454,7 @@ def search_item_ocr_evidence(query: str) -> dict[str, dict]:
             FROM curio.media_asset AS asset
             JOIN curio.evidence_segment AS evidence ON evidence.media_asset_id = asset.id
             WHERE asset.ocr_processed_at IS NOT NULL
+              AND evidence.source_kind = 'ocr' AND NOT asset.infected
               AND strpos(lower(evidence.raw_text), lower(%s)) > 0
             ORDER BY asset.saved_content_id, asset.position,
                      evidence.bounding_box[2], evidence.bounding_box[1], evidence.id
@@ -299,7 +483,27 @@ def search_linked_metadata(query: str, item_ids: list[UUID]) -> dict[str, str]:
     return {row["saved_content_id"].hex: row["match"] for row in rows}
 
 
-def migrate() -> None:
+def _connect_for_migration(url: str, wait_for_db: bool):
+    deadline = monotonic() + 30
+    while True:
+        try:
+            return psycopg.connect(url, connect_timeout=3 if wait_for_db else 10)
+        except psycopg.OperationalError:
+            if not wait_for_db or monotonic() >= deadline:
+                raise
+            sleep(1)
+
+
+def backfill_link_media_types(connection):
+    with connection.cursor(name="unclassified_links", row_factory=tuple_row) as links, connection.cursor() as update:
+        links.execute("SELECT id, url FROM curio.saved_content WHERE kind = 'link' AND link_media_type IS NULL")
+        while rows := links.fetchmany(250):
+            update.executemany("""
+                UPDATE curio.saved_content SET link_media_type = %s WHERE id = %s AND link_media_type IS NULL
+            """, [(detect_media_type("link", url), item_id) for item_id, url in rows])
+
+
+def migrate(*, wait_for_db: bool = False) -> None:
     url = os.environ.get("DATABASE_URL_UNPOOLED") or os.environ.get("DATABASE_URL")
     if not url:
         raise SystemExit("Set DATABASE_URL_UNPOOLED or DATABASE_URL before running the migration.")
@@ -307,11 +511,14 @@ def migrate() -> None:
         raise SystemExit("Set DATABASE_URL_UNPOOLED to Neon's direct connection string for migrations.")
 
     migrations = sorted(Path(__file__).with_name("migrations").glob("[0-9][0-9][0-9]_*.sql"))
-    with psycopg.connect(url, connect_timeout=10) as connection:
+    with _connect_for_migration(url, wait_for_db) as connection:
         for migration in migrations:
             connection.execute(migration.read_text(encoding="utf-8"), prepare=False)
+        backfill_link_media_types(connection)
     print("Applied CURIO schema:", ", ".join(migration.stem for migration in migrations))
 
 
 if __name__ == "__main__":
-    migrate()
+    parser = ArgumentParser(description="Apply Curio's PostgreSQL migrations")
+    parser.add_argument("--wait-for-db", action="store_true", help="Retry the initial database connection for 30 seconds")
+    migrate(wait_for_db=parser.parse_args().wait_for_db)

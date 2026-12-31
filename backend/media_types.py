@@ -17,8 +17,11 @@ def detect_media_type(kind: str, url: str | None) -> MediaType:
     if not url:
         return "link"
 
-    parsed = urlsplit(url)
-    host = (parsed.hostname or "").removeprefix("www.")
+    try:
+        parsed = urlsplit(url)
+        host = (parsed.hostname or "").removeprefix("www.")
+    except ValueError:
+        return "link"
     parts = parsed.path.strip("/").split("/")
 
     if host == "youtu.be" and parts[0]:
