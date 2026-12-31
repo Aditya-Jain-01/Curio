@@ -81,12 +81,20 @@ class ChatState(TypedDict, total=False):
 
 def _record_sources(retrieved, items):
     for item in items:
-        item_id = UUID(item["itemId"]).hex
-        retrieved[item_id] = {"itemId": item_id}
-        for chunk in item.get("chunks", []):
-            segment_id = UUID(str(chunk["segmentId"])).hex
-            retrieved[segment_id] = {"itemId": item_id, "segmentId": str(UUID(segment_id)),
-                                     "sourceKind": chunk["sourceKind"]}
+        if "itemId" in item:
+            item_id = UUID(item["itemId"]).hex
+            retrieved[item_id] = {"itemId": item_id}
+            for chunk in item.get("chunks", []):
+                segment_id = UUID(str(chunk["segmentId"])).hex
+                retrieved[segment_id] = {"itemId": item_id, "segmentId": str(UUID(segment_id)),
+                                         "sourceKind": chunk["sourceKind"]}
+        elif item.get("sourceItemId"):
+            item_id = UUID(str(item["sourceItemId"])).hex
+            retrieved[item_id] = {"itemId": item_id}
+            if item.get("sourceSegmentId"):
+                segment_id = UUID(str(item["sourceSegmentId"])).hex
+                retrieved[segment_id] = {"itemId": item_id, "segmentId": str(UUID(segment_id)),
+                                         "sourceKind": "memory_item"}
 
 
 def verify_answer(text, retrieved_ids):
@@ -111,7 +119,7 @@ def chat_config(chat_id):
     return {"configurable": {"thread_id": str(UUID(str(chat_id)))}, "recursion_limit": 80}
 
 
-def build_chat_agent(checkpointer, *, provider=None, repository=chat_repository, search=None):
+def build_chat_agent(checkpointer, *, provider=None, repository=chat_repository, search=None, memory_search=None):
     registry = {**chat_tools.READ, **chat_tools.WRITE}
     search = search or retrieval.search
 
@@ -161,7 +169,8 @@ def build_chat_agent(checkpointer, *, provider=None, repository=chat_repository,
                     pending.append({"callId": uuid4().hex, "providerId": provider_id, "name": name,
                                     "args": args, "description": description, "preview": preview})
                     continue
-                items = chat_tools.read_tool(repository, search, state["scope"], name, args)
+                items = chat_tools.read_tool(repository, search, state["scope"], name, args,
+                                             memory_search=memory_search)
                 _record_sources(retrieved, items)
                 result = {"items": items}
             except ValidationError:

@@ -17,6 +17,7 @@ from backend.controllers.automation import router as automation_router
 from backend.controllers.capture import router as capture_router
 from backend.controllers.chat import router as chat_router
 from backend.controllers.folders import resources_router, router as folders_router
+from backend.controllers.memories import router as memories_router
 from backend.controllers.saved_items import router as saved_items_router
 from backend.controllers.search import router as search_router
 from backend.controllers.system import router as system_router
@@ -87,5 +88,6 @@ app.include_router(chat_router)
 app.include_router(capture_router)
 app.include_router(folders_router)
 app.include_router(resources_router)
+app.include_router(memories_router)
 app.include_router(saved_items_router)
 app.mount("/library", StaticFiles(directory=LIBRARY_PATH, html=True), name="library")
