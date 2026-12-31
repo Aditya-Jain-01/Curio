@@ -47,7 +47,7 @@ jobs:
           enable-cache: true
 
       - name: Install Python dependencies
-        run: uv sync --locked --extra langgraph
+        run: uv sync --locked
 
       - name: Apply PostgreSQL migrations
         run: uv run --no-sync python -m backend.data_access.database
@@ -57,6 +57,17 @@ jobs:
 
       - name: Run retrieval benchmark gate
         run: uv run --no-sync python tests/eval_retrieval.py
+
+      - name: Smoke-test backend container readiness
+        env:
+          COMPOSE_PROJECT_NAME: curio-ci-smoke
+          COMPOSE_DISABLE_ENV_FILE: "1"
+        run: |
+          trap 'docker compose down --volumes' EXIT
+          if ! docker compose up --build --wait --wait-timeout 60 backend; then
+            docker compose logs --no-color db backend
+            exit 1
+          fi
 
   frontend:
     name: Frontend tests and build
@@ -80,7 +91,11 @@ jobs:
 
       - name: Install JavaScript dependencies
         working-directory: frontend
-        run: npm ci
+        run: npm ci --no-audit
+
+      - name: Audit production JavaScript dependencies
+        working-directory: frontend
+        run: npm audit --omit=dev --audit-level=high
 
       - name: Run JavaScript tests
         working-directory: frontend

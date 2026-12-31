@@ -34,7 +34,7 @@ services:
       - originals:/var/lib/curio/uploads
       - ocr-cache:/home/curio/.paddlex
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/healthz', timeout=3).close()"]
+      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/readyz', timeout=3).close()"]
       interval: 5s
       timeout: 5s
       retries: 12
