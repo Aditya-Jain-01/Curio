@@ -241,3 +241,81 @@ class ResolvedUploadAsset(BaseModel):
     url: str
     tier: AssetTier
     mimeType: str
+
+
+class _SearchFilterFields(BaseModel):
+    kinds: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=20
+    )
+    parentIds: list[UUID] = Field(default_factory=list, max_length=100)
+    ancestorIds: list[UUID] = Field(default_factory=list, max_length=100)
+    tagIds: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = Field(
+        default_factory=list, max_length=50
+    )
+    createdAfter: datetime | None = None
+    createdBefore: datetime | None = None
+    color: tuple[int, int, int] | None = None
+    colorDistance: float = Field(default=60.0, gt=0, le=442.0)
+
+    @field_validator("color")
+    @classmethod
+    def validate_rgb(cls, color):
+        if color is not None and any(not 0 <= channel <= 255 for channel in color):
+            raise ValueError("RGB channels must be between 0 and 255")
+        return color
+
+
+class SearchRequest(_SearchFilterFields):
+    query: Annotated[str, StringConstraints(max_length=1000)] = ""
+    queries: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]] = Field(
+        default_factory=list, max_length=8
+    )
+    rerankCandidates: int = Field(default=30, ge=1, le=100)
+    precision: float | None = Field(default=None, ge=0.0, le=1.0)
+    rerankThreshold: float = Field(default=0.3, ge=0.0, le=1.0)
+    limit: int = Field(default=20, ge=1, le=100)
+    cursor: str | None = Field(default=None, max_length=4096)
+
+    @model_validator(mode="after")
+    def require_query(self):
+        if not self.query.strip() and not self.queries:
+            raise ValueError("Provide query or queries")
+        return self
+
+
+class SearchChunk(BaseModel):
+    segmentId: str
+    sourceKind: str
+    text: str
+    boundingBox: tuple[int, int, int, int] | None = None
+    pageNumber: int | None = None
+    timeStart: float | None = None
+    timeEnd: float | None = None
+    score: float
+
+
+class SearchHit(BaseModel):
+    itemId: str
+    kind: str
+    score: float
+    matchReason: str
+    thumbnails: dict[str, str]
+    chunks: list[SearchChunk]
+
+
+class SearchResponse(BaseModel):
+    total: int
+    hasMore: bool
+    nextCursor: str | None = None
+    hits: list[SearchHit]
+
+
+class ResourceFilterRequest(_SearchFilterFields):
+    limit: int = Field(default=20, ge=1, le=100)
+    cursor: str | None = Field(default=None, max_length=4096)
+
+
+class ResourceFilterResponse(BaseModel):
+    items: list[SavedItemResponse]
+    hasMore: bool
+    nextCursor: str | None = None

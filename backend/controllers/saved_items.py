@@ -106,8 +106,34 @@ def create_link(payload: LinkCapture):
 
 
 @router.get("/saved-items", response_model=list[SavedItemResponse])
-def list_saved_items(q: str | None = None, category: str | None = None, tag: str | None = None,
-                     folder: UUID | None = None, review: Literal["tags"] | None = None):
+def list_saved_items(
+    response: Response,
+    q: str | None = None,
+    category: str | None = None,
+    tag: str | None = None,
+    folder: UUID | None = None,
+    review: Literal["tags"] | None = None,
+    cursor: Annotated[str | None, Query(max_length=24000)] = None,
+    limit: Annotated[int | None, Query(ge=1, le=100)] = None,
+):
+    if cursor is not None or limit is not None:
+        try:
+            page = browse.list_page(
+                query=q,
+                category=category,
+                tag=tag,
+                media_type=None,
+                folder_id=folder,
+                review_tags=review == "tags",
+                sort="newest",
+                cursor=cursor,
+                limit=limit or 40,
+            )
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
+        if page["next_cursor"]:
+            response.headers["X-Next-Cursor"] = page["next_cursor"]
+        return page["items"]
     return saved_items.list_items(q, category, tag, folder, review_tags=review == "tags")
 
 
